@@ -1,0 +1,75 @@
+appId: com.ailearningstudio.desktop
+productName: AI Learning Studio
+copyright: Copyright © 2026 AI Learning Studio
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - src/assets/images/**/*
+  - package.json
+
+# Keep user data strictly outside app.asar
+extraResources: []
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  artifactName: AI-Learning-Studio-${target}-x64.${ext}
+  icon: build/icon.ico
+
+nsis:
+  artifactName: AI-Learning-Studio-Setup-x64.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AI Learning Studio
+  deleteAppDataOnUninstall: false
+
+portable:
+  artifactName: AI-Learning-Studio-Portable-x64.${ext}
+  requestExecutionLevel: user
+
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  category: Education
+  artifactName: AI-Learning-Studio-${version}-x64.${ext}
+  icon: build/icon.png
+  desktop:
+    entry:
+      Name: AI Learning Studio
+      Comment: Local-first desktop learning studio
+      Categories: Education;Utility;
+
+deb:
+  packageName: ai-learning-studio
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1

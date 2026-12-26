@@ -1,0 +1,6 @@
+{
+  "name": "AI Learning Studio",
+  "description": "Local-first desktop learning workspace for Listening textbooks, Flashcards with 11 study modes, Cambridge Dictionary, Reading, Documents, Markdown Notes, AI Study Chat, and ZIP Backup & Restore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
