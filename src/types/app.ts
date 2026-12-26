@@ -99,6 +99,8 @@ declare global {
         addedCount?: number;
         copiedFiles?: number;
         sourceName?: string;
+        sourceRemoved?: boolean;
+        leftoverCount?: number;
         mode?: 'copy' | 'move';
       }>;
       importAudioFiles: (payload: {

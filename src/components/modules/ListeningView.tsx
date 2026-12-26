@@ -405,10 +405,18 @@ export function ListeningView() {
       setExpandedFolders((prev) => ({ ...prev, ...nextExpand }));
       setImportOpen(false);
       const verb = importMode === 'move' ? 'di chuyển (Cut)' : 'sao chép (Copy)';
-      pushToast(
-        `Đã ${verb} ${res.copiedFiles ?? res.addedCount ?? 0} tệp (${res.addedCount ?? 0} bài audio) vào data/listening/books/${activeBook.slug}/.`,
-        'success'
-      );
+      const folderRes = res as { sourceRemoved?: boolean; leftoverCount?: number; sourceName?: string };
+      if (importKind === 'folder' && importMode === 'move' && folderRes.sourceRemoved === false) {
+        pushToast(
+          `Đã chuyển ${res.copiedFiles ?? res.addedCount ?? 0} tệp vào data/, nhưng thư mục gốc "${folderRes.sourceName || ''}" vẫn còn ${folderRes.leftoverCount ?? 1} mục chưa xóa được (có thể đang mở bởi ứng dụng khác hoặc thiếu quyền).`,
+          'info'
+        );
+      } else {
+        pushToast(
+          `Đã ${verb} ${res.copiedFiles ?? res.addedCount ?? 0} tệp (${res.addedCount ?? 0} bài audio) vào data/listening/books/${activeBook.slug}/.`,
+          'success'
+        );
+      }
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Không thể import từ ổ đĩa', 'error');
     } finally {
@@ -972,13 +980,15 @@ export function ListeningView() {
 
                 <button
                   type="button"
-                  disabled={uploading}
-                  onClick={() => setImportMode('move')}
+                  disabled={uploading || !isDesktop}
+                  onClick={() => isDesktop && setImportMode('move')}
                   className={cn(
-                    'flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors cursor-pointer',
-                    importMode === 'move'
-                      ? 'border-[#DC2626] bg-[#FEF2F2]/70 dark:border-[#F87171] dark:bg-[#450A0A]/30'
-                      : 'border-[#E2E8F0] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:hover:bg-[#1C2128]'
+                    'flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors',
+                    !isDesktop
+                      ? 'cursor-not-allowed opacity-60 border-[#E2E8F0] bg-[#F8FAFC] dark:border-[#262D38] dark:bg-[#0D1117]'
+                      : importMode === 'move'
+                        ? 'cursor-pointer border-[#DC2626] bg-[#FEF2F2]/70 dark:border-[#F87171] dark:bg-[#450A0A]/30'
+                        : 'cursor-pointer border-[#E2E8F0] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:hover:bg-[#1C2128]'
                   )}
                 >
                   <Scissors className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626] dark:text-[#F87171]" />
@@ -988,12 +998,17 @@ export function ListeningView() {
                     </div>
                     <div className="mt-0.5 text-[11px] leading-snug text-[#64748B] dark:text-[#8B949E]">
                       {isDesktop
-                        ? 'Chuyển hẳn toàn bộ vào data/ và xóa tệp/thư mục gốc rỗng.'
-                        : 'Chỉ xóa được tệp gốc trên bản Desktop (.exe); trên web sẽ tự động Copy an toàn.'}
+                        ? 'Chuyển hẳn toàn bộ tệp vào data/ và xóa thư mục gốc (kể cả desktop.ini/Thumbs.db).'
+                        : 'Chỉ khả dụng trên bản Desktop (.exe). Trình duyệt web không có quyền xóa tệp gốc trên máy.'}
                     </div>
                   </div>
                 </button>
               </div>
+              {!isDesktop && (
+                <p className="text-[11px] text-[#B45309] dark:text-[#FBBF24]">
+                  Lưu ý: Bạn đang mở bản web nên chỉ hỗ trợ Copy. Muốn Cut và xóa hẳn thư mục gốc, hãy dùng bản ứng dụng Windows (.exe).
+                </p>
+              )}
             </div>
 
             {/* Destination folder */}

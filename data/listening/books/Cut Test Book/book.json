@@ -1,0 +1,54 @@
+{
+  "id": "book_my4q8r2h_3da0a73d",
+  "title": "Cut Test Book",
+  "slug": "Cut Test Book",
+  "author": "",
+  "level": "B2",
+  "description": "",
+  "folders": [
+    {
+      "id": "fld_my4q8r2x_6c63ef01",
+      "name": "IELTS_Pack",
+      "relativePath": "IELTS_Pack",
+      "parentPath": "",
+      "order": 0
+    },
+    {
+      "id": "fld_my4q8r2x_63d36cfa",
+      "name": "Unit 1",
+      "relativePath": "IELTS_Pack/Unit 1",
+      "parentPath": "IELTS_Pack",
+      "order": 1
+    }
+  ],
+  "tracks": [
+    {
+      "id": "trk_my4q8r2z_b541000e",
+      "title": "01",
+      "fileName": "01.mp3",
+      "relativePath": "books/Cut Test Book/IELTS_Pack/01.mp3",
+      "folderPath": "IELTS_Pack",
+      "duration": 0,
+      "sizeBytes": 6,
+      "order": 0,
+      "lastPosition": 0,
+      "completed": false,
+      "addedAt": "2026-12-26T18:02:32.603Z"
+    },
+    {
+      "id": "trk_my4q8r30_04215a76",
+      "title": "02",
+      "fileName": "02.mp3",
+      "relativePath": "books/Cut Test Book/IELTS_Pack/Unit 1/02.mp3",
+      "folderPath": "IELTS_Pack/Unit 1",
+      "duration": 0,
+      "sizeBytes": 6,
+      "order": 1,
+      "lastPosition": 0,
+      "completed": false,
+      "addedAt": "2026-12-26T18:02:32.604Z"
+    }
+  ],
+  "createdAt": "2026-12-26T18:02:32.585Z",
+  "updatedAt": "2026-12-26T18:02:32.605Z"
+}

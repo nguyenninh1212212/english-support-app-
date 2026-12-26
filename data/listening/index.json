@@ -1,0 +1,263 @@
+[
+  {
+    "id": "book_seed_0",
+    "title": "Cambridge IELTS 18",
+    "slug": "Cambridge IELTS 18",
+    "author": "Cambridge University Press",
+    "level": "Band 6.0 – 8.5",
+    "description": "Bộ đề luyện nghe học thuật gồm 4 bài kiểm tra mô phỏng cấu trúc đề thi chuẩn.",
+    "coverRelativePath": "books/Cambridge IELTS 18/cover.jpg",
+    "folders": [
+      {
+        "id": "fld_seed_0_0",
+        "name": "Test 01",
+        "relativePath": "Test 01",
+        "parentPath": "",
+        "order": 0
+      },
+      {
+        "id": "fld_seed_0_1",
+        "name": "Test 02",
+        "relativePath": "Test 02",
+        "parentPath": "",
+        "order": 1
+      }
+    ],
+    "tracks": [
+      {
+        "id": "trk_seed_0_0_0",
+        "title": "Section 01 — Transport Survey",
+        "fileName": "Section 01.wav",
+        "relativePath": "books/Cambridge IELTS 18/Test 01/Section 01.wav",
+        "folderPath": "Test 01",
+        "duration": 22,
+        "sizeBytes": 704044,
+        "order": 0,
+        "lastPosition": 22,
+        "completed": true,
+        "lastPlayedAt": "2026-12-26T14:50:15.836Z",
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      },
+      {
+        "id": "trk_seed_0_0_1",
+        "title": "Section 02 — Local Library Tour",
+        "fileName": "Section 02.wav",
+        "relativePath": "books/Cambridge IELTS 18/Test 01/Section 02.wav",
+        "folderPath": "Test 01",
+        "duration": 24,
+        "sizeBytes": 768044,
+        "order": 1,
+        "lastPosition": 7.5,
+        "completed": false,
+        "lastPlayedAt": "2026-12-26T14:50:15.836Z",
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      },
+      {
+        "id": "trk_seed_0_0_2",
+        "title": "Section 03 — Marine Biology Project",
+        "fileName": "Section 03.wav",
+        "relativePath": "books/Cambridge IELTS 18/Test 01/Section 03.wav",
+        "folderPath": "Test 01",
+        "duration": 26,
+        "sizeBytes": 832044,
+        "order": 2,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      },
+      {
+        "id": "trk_seed_0_0_3",
+        "title": "Section 04 — Urban Architecture Lecture",
+        "fileName": "Section 04.wav",
+        "relativePath": "books/Cambridge IELTS 18/Test 01/Section 04.wav",
+        "folderPath": "Test 01",
+        "duration": 28,
+        "sizeBytes": 896044,
+        "order": 3,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      },
+      {
+        "id": "trk_seed_0_1_0",
+        "title": "Section 01 — Community Centre Booking",
+        "fileName": "Section 01.wav",
+        "relativePath": "books/Cambridge IELTS 18/Test 02/Section 01.wav",
+        "folderPath": "Test 02",
+        "duration": 20,
+        "sizeBytes": 640044,
+        "order": 4,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      },
+      {
+        "id": "trk_seed_0_1_1",
+        "title": "Section 02 — Renewable Energy Fair",
+        "fileName": "Section 02.wav",
+        "relativePath": "books/Cambridge IELTS 18/Test 02/Section 02.wav",
+        "folderPath": "Test 02",
+        "duration": 22,
+        "sizeBytes": 704044,
+        "order": 5,
+        "lastPosition": 7.5,
+        "completed": false,
+        "lastPlayedAt": "2026-12-26T14:50:15.836Z",
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      }
+    ],
+    "createdAt": "2026-12-26T14:50:15.836Z",
+    "updatedAt": "2026-12-26T14:50:15.836Z"
+  },
+  {
+    "id": "book_my4q8r2h_3da0a73d",
+    "title": "Cut Test Book",
+    "slug": "Cut Test Book",
+    "author": "",
+    "level": "B2",
+    "description": "",
+    "folders": [
+      {
+        "id": "fld_my4q8r2x_6c63ef01",
+        "name": "IELTS_Pack",
+        "relativePath": "IELTS_Pack",
+        "parentPath": "",
+        "order": 0
+      },
+      {
+        "id": "fld_my4q8r2x_63d36cfa",
+        "name": "Unit 1",
+        "relativePath": "IELTS_Pack/Unit 1",
+        "parentPath": "IELTS_Pack",
+        "order": 1
+      }
+    ],
+    "tracks": [
+      {
+        "id": "trk_my4q8r2z_b541000e",
+        "title": "01",
+        "fileName": "01.mp3",
+        "relativePath": "books/Cut Test Book/IELTS_Pack/01.mp3",
+        "folderPath": "IELTS_Pack",
+        "duration": 0,
+        "sizeBytes": 6,
+        "order": 0,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T18:02:32.603Z"
+      },
+      {
+        "id": "trk_my4q8r30_04215a76",
+        "title": "02",
+        "fileName": "02.mp3",
+        "relativePath": "books/Cut Test Book/IELTS_Pack/Unit 1/02.mp3",
+        "folderPath": "IELTS_Pack/Unit 1",
+        "duration": 0,
+        "sizeBytes": 6,
+        "order": 1,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T18:02:32.604Z"
+      }
+    ],
+    "createdAt": "2026-12-26T18:02:32.585Z",
+    "updatedAt": "2026-12-26T18:02:32.605Z"
+  },
+  {
+    "id": "book_seed_1",
+    "title": "English File Upper-Intermediate",
+    "slug": "English File",
+    "author": "Oxford University Press",
+    "level": "B2",
+    "description": "Giáo trình giao tiếp tiếng Anh với bài nghe hội thoại tự nhiên theo từng chủ đề.",
+    "coverRelativePath": "books/English File/cover.jpg",
+    "folders": [
+      {
+        "id": "fld_seed_1_0",
+        "name": "Unit 01",
+        "relativePath": "Unit 01",
+        "parentPath": "",
+        "order": 0
+      }
+    ],
+    "tracks": [
+      {
+        "id": "trk_seed_1_0_0",
+        "title": "Track 01 — Questions and Answers",
+        "fileName": "Track 01.wav",
+        "relativePath": "books/English File/Unit 01/Track 01.wav",
+        "folderPath": "Unit 01",
+        "duration": 18,
+        "sizeBytes": 576044,
+        "order": 0,
+        "lastPosition": 18,
+        "completed": true,
+        "lastPlayedAt": "2026-12-26T14:50:15.836Z",
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      },
+      {
+        "id": "trk_seed_1_0_1",
+        "title": "Track 02 — Working in Design",
+        "fileName": "Track 02.wav",
+        "relativePath": "books/English File/Unit 01/Track 02.wav",
+        "folderPath": "Unit 01",
+        "duration": 21,
+        "sizeBytes": 672044,
+        "order": 1,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      }
+    ],
+    "createdAt": "2026-12-26T14:50:15.836Z",
+    "updatedAt": "2026-12-26T14:50:15.836Z"
+  },
+  {
+    "id": "book_seed_2",
+    "title": "Oxford Word Skills",
+    "slug": "Oxford Word Skills",
+    "author": "Ruth Gairns & Stuart Redman",
+    "level": "B1 – B2",
+    "description": "Luyện phát âm và nghe từ vựng theo ngữ cảnh học tập, công việc và đời sống.",
+    "coverRelativePath": "books/Oxford Word Skills/cover.jpg",
+    "folders": [
+      {
+        "id": "fld_seed_2_0",
+        "name": "Module 01",
+        "relativePath": "Module 01",
+        "parentPath": "",
+        "order": 0
+      }
+    ],
+    "tracks": [
+      {
+        "id": "trk_seed_2_0_0",
+        "title": "Track 01 — Academic Study Verbs",
+        "fileName": "Track 01.wav",
+        "relativePath": "books/Oxford Word Skills/Module 01/Track 01.wav",
+        "folderPath": "Module 01",
+        "duration": 16,
+        "sizeBytes": 512044,
+        "order": 0,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      },
+      {
+        "id": "trk_seed_2_0_1",
+        "title": "Track 02 — Describing Research Data",
+        "fileName": "Track 02.wav",
+        "relativePath": "books/Oxford Word Skills/Module 01/Track 02.wav",
+        "folderPath": "Module 01",
+        "duration": 19,
+        "sizeBytes": 608044,
+        "order": 1,
+        "lastPosition": 0,
+        "completed": false,
+        "addedAt": "2026-12-26T14:50:15.836Z"
+      }
+    ],
+    "createdAt": "2026-12-26T14:50:15.836Z",
+    "updatedAt": "2026-12-26T14:50:15.836Z"
+  }
+]

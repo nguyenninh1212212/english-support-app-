@@ -676,12 +676,18 @@ export class FileStorageService {
         fs.renameSync(resolvedSrc, resolvedDest);
         return;
       } catch {
-        // Cross-device move (e.g., D:\ -> C:\): copy, verify size, then remove source
+        // Cross-device move (e.g., D:\ -> C:\) or destination exists on Windows:
+        // copy, verify size, clear read-only flag if set, then remove source.
         const srcSize = fs.statSync(resolvedSrc).size;
         fs.copyFileSync(resolvedSrc, resolvedDest);
         const destSize = fs.statSync(resolvedDest).size;
         if (destSize !== srcSize) {
           throw new Error(`Không thể xác minh kích thước khi di chuyển tệp: ${path.basename(resolvedSrc)}`);
+        }
+        try {
+          fs.chmodSync(resolvedSrc, 0o666);
+        } catch {
+          // ignore chmod error on filesystems that disallow it
         }
         fs.unlinkSync(resolvedSrc);
         return;
@@ -690,25 +696,50 @@ export class FileStorageService {
     fs.copyFileSync(resolvedSrc, resolvedDest);
   }
 
-  private removeEmptyDirsBottomUp(dirPath: string): void {
-    if (!fs.existsSync(dirPath)) return;
+  private removeEmptyDirsBottomUp(dirPath: string): { removed: boolean; leftoverCount: number } {
+    const OS_JUNK_FILES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
+    if (!fs.existsSync(dirPath)) return { removed: true, leftoverCount: 0 };
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dirPath, { withFileTypes: true });
     } catch {
-      return;
+      return { removed: false, leftoverCount: 1 };
     }
+    let leftoverCount = 0;
     for (const entry of entries) {
+      const full = path.join(dirPath, entry.name);
       if (entry.isDirectory()) {
-        this.removeEmptyDirsBottomUp(path.join(dirPath, entry.name));
+        const sub = this.removeEmptyDirsBottomUp(full);
+        leftoverCount += sub.leftoverCount;
+      } else if (entry.isFile() && OS_JUNK_FILES.has(entry.name.toLowerCase())) {
+        try {
+          fs.chmodSync(full, 0o666);
+        } catch {
+          // ignore
+        }
+        try {
+          fs.unlinkSync(full);
+        } catch {
+          leftoverCount += 1;
+        }
+      } else {
+        leftoverCount += 1;
       }
     }
     try {
-      if (fs.readdirSync(dirPath).length === 0) {
+      const remaining = fs.readdirSync(dirPath);
+      if (remaining.length === 0) {
+        try {
+          fs.chmodSync(dirPath, 0o777);
+        } catch {
+          // ignore
+        }
         fs.rmdirSync(dirPath);
+        return { removed: true, leftoverCount: 0 };
       }
+      return { removed: false, leftoverCount: remaining.length };
     } catch {
-      // ignore non-empty or permission-locked directory
+      return { removed: false, leftoverCount: Math.max(1, leftoverCount) };
     }
   }
 
@@ -804,7 +835,14 @@ export class FileStorageService {
     sourceFolderPath: string,
     targetFolderPath = '',
     mode: 'copy' | 'move' = 'copy'
-  ): Promise<{ book: ListeningBook; addedCount: number; copiedFiles: number; sourceName: string }> {
+  ): Promise<{
+    book: ListeningBook;
+    addedCount: number;
+    copiedFiles: number;
+    sourceName: string;
+    sourceRemoved?: boolean;
+    leftoverCount?: number;
+  }> {
     const resolvedSrc = path.resolve(sourceFolderPath);
     if (!fs.existsSync(resolvedSrc) || !fs.statSync(resolvedSrc).isDirectory()) {
       throw new Error('Không tìm thấy thư mục nguồn.');
@@ -854,8 +892,12 @@ export class FileStorageService {
       keepCompanionFiles: true,
     });
 
+    let sourceRemoved: boolean | undefined;
+    let leftoverCount: number | undefined;
     if (mode === 'move') {
-      this.removeEmptyDirsBottomUp(resolvedSrc);
+      const cleanup = this.removeEmptyDirsBottomUp(resolvedSrc);
+      sourceRemoved = cleanup.removed;
+      leftoverCount = cleanup.leftoverCount;
     }
 
     return {
@@ -863,6 +905,8 @@ export class FileStorageService {
       addedCount: res.addedCount,
       copiedFiles: res.copiedFiles,
       sourceName: path.basename(resolvedSrc),
+      sourceRemoved,
+      leftoverCount,
     };
   }
 
