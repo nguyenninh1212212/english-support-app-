@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  Paperclip,
   RotateCcw,
   Volume2,
   X,
@@ -101,6 +102,29 @@ export function FlashcardStudyRunner({
     setSelectedOption(null);
     setPickedTokens([]);
   }, [index, mode]);
+
+  useEffect(() => {
+    if (mode !== 'flip' && mode !== 'wrong-review') return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setFlipped((f) => !f);
+      } else if (flipped && currentCard && ['1', '2', '3', '4'].includes(e.key)) {
+        const ratings: Array<'again' | 'hard' | 'good' | 'easy'> = ['again', 'hard', 'good', 'easy'];
+        const chosen = ratings[Number(e.key) - 1];
+        void recordOutcome(currentCard.id, chosen);
+        setAnsweredTotal((n) => n + 1);
+        if (chosen !== 'again') setCorrectTotal((n) => n + 1);
+        if (index + 1 >= studyPool.length) setFinished(true);
+        else setIndex((i) => i + 1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, flipped, currentCard, index, studyPool.length]);
 
   const mcqOptions = useMemo(() => {
     if (!currentCard) return [];
@@ -276,10 +300,18 @@ export function FlashcardStudyRunner({
               )}
             >
               {/* Front */}
-              <div className="flex min-h-[236px] flex-col items-center justify-center text-center backface-hidden">
+              <div className="flex min-h-[260px] flex-col items-center justify-center text-center backface-hidden">
                 <div className="text-xs text-[#64748B] dark:text-[#8B949E]">
                   {currentCard.partOfSpeech} · {currentCard.topic}
                 </div>
+                {currentCard.imageRelativePath && (
+                  <img
+                    src={getMediaUrl('flashcards', currentCard.imageRelativePath)}
+                    alt={currentCard.word}
+                    className="mt-4 max-h-40 max-w-full rounded-lg border border-[#E2E8F0] object-contain dark:border-[#262D38]"
+                    referrerPolicy="no-referrer"
+                  />
+                )}
                 <div className="mt-3 font-display text-4xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8FAFC]">
                   {currentCard.word}
                 </div>
@@ -298,19 +330,23 @@ export function FlashcardStudyRunner({
                     Cambridge
                   </Button>
                 </div>
-                <div className="mt-6 text-xs text-[#94A3B8]">Nhấn vào thẻ để xem nghĩa và ví dụ</div>
+                <div className="mt-5 text-xs text-[#94A3B8]">
+                  Bấm trực tiếp vào thẻ (hoặc phím Space) để lật
+                </div>
               </div>
 
               {/* Back */}
-              <div className="absolute inset-0 flex flex-col justify-center rounded-xl bg-white p-8 text-left rotate-y-180 backface-hidden dark:bg-[#161B22]">
+              <div className="absolute inset-0 flex flex-col justify-center overflow-y-auto rounded-xl bg-white p-8 text-left rotate-y-180 backface-hidden dark:bg-[#161B22]">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <span className="font-display text-xl font-bold text-[#0F172A] dark:text-[#F8FAFC]">
                       {currentCard.word}
                     </span>
-                    <span className="ml-2 font-mono text-xs text-[#64748B] dark:text-[#8B949E]">
-                      {currentCard.ipa}
-                    </span>
+                    {currentCard.ipa && (
+                      <span className="ml-2 font-mono text-xs text-[#64748B] dark:text-[#8B949E]">
+                        {currentCard.ipa}
+                      </span>
+                    )}
                   </div>
                   <span className="text-xs text-[#64748B] dark:text-[#8B949E]">{currentCard.partOfSpeech}</span>
                 </div>
@@ -337,17 +373,35 @@ export function FlashcardStudyRunner({
                     {currentCard.antonyms.length > 0 && <span>Trái nghĩa: {currentCard.antonyms.join(', ')}</span>}
                   </div>
                 )}
+                {currentCard.notes && (
+                  <div className="mt-3 text-xs text-[#475569] dark:text-[#94A3B8]">
+                    Ghi chú: {currentCard.notes}
+                  </div>
+                )}
+                {currentCard.attachmentRelativePath && (
+                  <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                    <a
+                      href={getMediaUrl('flashcards', currentCard.attachmentRelativePath)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 py-1 text-xs font-medium text-[#1D4ED8] hover:underline dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#60A5FA]"
+                    >
+                      <Paperclip className="h-3.5 w-3.5" />
+                      {currentCard.attachmentName || 'Mở tệp đính kèm'}
+                    </a>
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          {flipped ? (
+          {flipped && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
-                { key: 'again' as const, label: 'Quên', sub: '10 phút', cls: 'border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] dark:border-[#7F1D1D] dark:text-[#FCA5A5]' },
-                { key: 'hard' as const, label: 'Khó', sub: '1–3 ngày', cls: 'border-[#FDE68A] text-[#B45309] hover:bg-[#FFFBEB] dark:border-[#78350F] dark:text-[#FCD34D]' },
-                { key: 'good' as const, label: 'Nhớ', sub: '6 ngày', cls: 'border-[#BBF7D0] text-[#15803D] hover:bg-[#F0FDF4] dark:border-[#14532D] dark:text-[#86EFAC]' },
-                { key: 'easy' as const, label: 'Rất dễ', sub: '10+ ngày', cls: 'border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF] dark:border-[#1E3A8A] dark:text-[#93C5FD]' },
+                { key: 'again' as const, label: 'Quên', sub: '1 · 10 phút', cls: 'border-[#FECACA] text-[#B91C1C] hover:bg-[#FEF2F2] dark:border-[#7F1D1D] dark:text-[#FCA5A5]' },
+                { key: 'hard' as const, label: 'Khó', sub: '2 · 1–3 ngày', cls: 'border-[#FDE68A] text-[#B45309] hover:bg-[#FFFBEB] dark:border-[#78350F] dark:text-[#FCD34D]' },
+                { key: 'good' as const, label: 'Nhớ', sub: '3 · 6 ngày', cls: 'border-[#BBF7D0] text-[#15803D] hover:bg-[#F0FDF4] dark:border-[#14532D] dark:text-[#86EFAC]' },
+                { key: 'easy' as const, label: 'Rất dễ', sub: '4 · 10+ ngày', cls: 'border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF] dark:border-[#1E3A8A] dark:text-[#93C5FD]' },
               ].map((btn) => (
                 <button
                   key={btn.key}
@@ -366,12 +420,6 @@ export function FlashcardStudyRunner({
                   <div className="text-[11px] opacity-80">{btn.sub}</div>
                 </button>
               ))}
-            </div>
-          ) : (
-            <div className="flex justify-center">
-              <Button variant="primary" onClick={() => setFlipped(true)}>
-                Hiện đáp án
-              </Button>
             </div>
           )}
         </div>

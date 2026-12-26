@@ -5,6 +5,7 @@ import {
   Download,
   ImagePlus,
   Layers,
+  Paperclip,
   Pencil,
   Play,
   Plus,
@@ -17,6 +18,7 @@ import { exportCardsToFormat, getMediaUrl, speakEnglishWord } from '../../lib/ut
 import { useStudioStore } from '../../store/useStudioStore';
 import type { CardProgress, Flashcard, FlashcardDeckFull, FlashcardDeckMeta, StudyMode } from '../../types/app';
 import { Button, ConfirmDialog, EmptyState, Input, Modal, SkeletonRows, Textarea } from '../ui/primitives';
+import { FlashcardEditorModal } from './FlashcardEditorModal';
 import { FlashcardStudyRunner, STUDY_MODE_LIST } from './FlashcardStudyRunner';
 import { ImportContentModal } from './ImportContentModal';
 
@@ -38,21 +40,7 @@ export function FlashcardsView() {
 
   // Card Editor Modal
   const [cardModalOpen, setCardModalOpen] = useState(false);
-  const [editingCard, setEditingCard] = useState<Partial<Flashcard> & { word: string }>({
-    word: '',
-    ipa: '',
-    partOfSpeech: 'noun',
-    meaningVi: '',
-    definitionEn: '',
-    example: '',
-    exampleTranslation: '',
-    synonyms: [],
-    antonyms: [],
-    notes: '',
-    topic: 'General',
-  });
-  const [synText, setSynText] = useState('');
-  const [antText, setAntText] = useState('');
+  const [editingCard, setEditingCard] = useState<Flashcard | null>(null);
 
   // AI Import / Preview Modal
   const [importOpen, setImportOpen] = useState(false);
@@ -117,49 +105,13 @@ export function FlashcardsView() {
   };
 
   const openNewCard = () => {
-    setEditingCard({
-      word: '',
-      ipa: '',
-      partOfSpeech: 'noun',
-      meaningVi: '',
-      definitionEn: '',
-      example: '',
-      exampleTranslation: '',
-      synonyms: [],
-      antonyms: [],
-      notes: '',
-      topic: activeDeck?.meta.category || 'General',
-    });
-    setSynText('');
-    setAntText('');
+    setEditingCard(null);
     setCardModalOpen(true);
   };
 
   const openEditCard = (card: Flashcard) => {
-    setEditingCard({ ...card });
-    setSynText(card.synonyms.join(', '));
-    setAntText(card.antonyms.join(', '));
+    setEditingCard(card);
     setCardModalOpen(true);
-  };
-
-  const handleSaveCard = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeDeck || !editingCard.word.trim()) return;
-    try {
-      const updated = await api.saveCardsBatch(activeDeck.meta.id, [
-        {
-          ...editingCard,
-          synonyms: synText.split(',').map((s) => s.trim()).filter(Boolean),
-          antonyms: antText.split(',').map((s) => s.trim()).filter(Boolean),
-        },
-      ]);
-      setActiveDeck(updated);
-      await loadDecks();
-      setCardModalOpen(false);
-      pushToast('Đã lưu thẻ flashcard vào đĩa cục bộ.', 'success');
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Không lưu được thẻ', 'error');
-    }
   };
 
   const handleDeleteCard = async (cardId: string) => {
@@ -257,7 +209,7 @@ export function FlashcardsView() {
             </Button>
             <Button variant="primary" size="sm" onClick={openNewCard}>
               <Plus className="h-3.5 w-3.5" />
-              Thêm thẻ
+              Thêm thẻ / Hàng loạt
             </Button>
           </div>
         </div>
@@ -349,8 +301,8 @@ export function FlashcardsView() {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-xs font-medium text-[#64748B] dark:border-[#21262D] dark:bg-[#11161D] dark:text-[#8B949E]">
                   <tr>
-                    <th className="px-4 py-2.5">Từ vựng / IPA</th>
-                    <th className="px-4 py-2.5">Nghĩa tiếng Việt</th>
+                    <th className="px-4 py-2.5">Mặt trước / IPA</th>
+                    <th className="px-4 py-2.5">Mặt sau</th>
                     <th className="px-4 py-2.5 hidden lg:table-cell">Ví dụ</th>
                     <th className="px-4 py-2.5 text-center w-24">Mức nhớ</th>
                     <th className="px-4 py-2.5 text-right w-40">Thao tác</th>
@@ -383,6 +335,17 @@ export function FlashcardsView() {
                           <div className="font-medium">{card.meaningVi}</div>
                           {card.definitionEn && (
                             <div className="mt-0.5 text-[#64748B] dark:text-[#8B949E]">{card.definitionEn}</div>
+                          )}
+                          {card.attachmentRelativePath && (
+                            <a
+                              href={getMediaUrl('flashcards', card.attachmentRelativePath)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#1D4ED8] hover:underline dark:text-[#60A5FA]"
+                            >
+                              <Paperclip className="h-3 w-3" />
+                              {card.attachmentName || 'Tệp đính kèm'}
+                            </a>
                           )}
                         </td>
                         <td className="px-4 py-3 align-top hidden lg:table-cell text-xs italic text-[#475569] dark:text-[#94A3B8]">
@@ -442,114 +405,18 @@ export function FlashcardsView() {
           )}
         </section>
 
-        {/* Add/Edit Card Modal */}
-        <Modal
+        {/* Anki-style Add/Edit & Bulk Add Card Modal */}
+        <FlashcardEditorModal
           open={cardModalOpen}
           onClose={() => setCardModalOpen(false)}
-          title={editingCard.id ? 'Chỉnh sửa thẻ Flashcard' : 'Thêm thẻ Flashcard mới'}
-          maxWidth="max-w-2xl"
-        >
-          <form onSubmit={handleSaveCard} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Từ vựng</label>
-                <Input
-                  value={editingCard.word}
-                  onChange={(e) => setEditingCard((s) => ({ ...s, word: e.target.value }))}
-                  required
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Phiên âm IPA</label>
-                <Input
-                  value={editingCard.ipa || ''}
-                  onChange={(e) => setEditingCard((s) => ({ ...s, ipa: e.target.value }))}
-                  placeholder="/.../"
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Từ loại</label>
-                <Input
-                  value={editingCard.partOfSpeech || ''}
-                  onChange={(e) => setEditingCard((s) => ({ ...s, partOfSpeech: e.target.value }))}
-                  placeholder="noun / verb / adj"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Nghĩa tiếng Việt</label>
-                <Input
-                  value={editingCard.meaningVi || ''}
-                  onChange={(e) => setEditingCard((s) => ({ ...s, meaningVi: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Chủ đề</label>
-                <Input
-                  value={editingCard.topic || ''}
-                  onChange={(e) => setEditingCard((s) => ({ ...s, topic: e.target.value }))}
-                />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Định nghĩa tiếng Anh</label>
-              <Textarea
-                rows={2}
-                value={editingCard.definitionEn || ''}
-                onChange={(e) => setEditingCard((s) => ({ ...s, definitionEn: e.target.value }))}
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Câu ví dụ</label>
-                <Textarea
-                  rows={2}
-                  value={editingCard.example || ''}
-                  onChange={(e) => setEditingCard((s) => ({ ...s, example: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Bản dịch câu ví dụ</label>
-                <Textarea
-                  rows={2}
-                  value={editingCard.exampleTranslation || ''}
-                  onChange={(e) => setEditingCard((s) => ({ ...s, exampleTranslation: e.target.value }))}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">
-                  Từ đồng nghĩa (phân cách bằng dấu phẩy)
-                </label>
-                <Input value={synText} onChange={(e) => setSynText(e.target.value)} placeholder="adaptable, durable" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">
-                  Từ trái nghĩa (phân cách bằng dấu phẩy)
-                </label>
-                <Input value={antText} onChange={(e) => setAntText(e.target.value)} placeholder="fragile, weak" />
-              </div>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">Ghi chú</label>
-              <Input
-                value={editingCard.notes || ''}
-                onChange={(e) => setEditingCard((s) => ({ ...s, notes: e.target.value }))}
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setCardModalOpen(false)}>
-                Hủy
-              </Button>
-              <Button type="submit" variant="primary">
-                Lưu thẻ
-              </Button>
-            </div>
-          </form>
-        </Modal>
+          deckId={activeDeck.meta.id}
+          defaultCategory={activeDeck.meta.category}
+          editingCard={editingCard}
+          onSaved={(updated) => {
+            setActiveDeck(updated);
+            void loadDecks();
+          }}
+        />
 
         {/* Unified Flashcard & Quiz Import Modal */}
         <ImportContentModal

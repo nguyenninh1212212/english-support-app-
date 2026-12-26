@@ -1,0 +1,38 @@
+[
+  {
+    "id": "deck_seed_1",
+    "title": "English Vocabulary",
+    "slug": "English Vocabulary",
+    "description": "Từ vựng học thuật IELTS trọng tâm kèm phiên âm IPA, nghĩa tiếng Việt, đồng nghĩa và ví dụ ngữ cảnh.",
+    "category": "IELTS Academic",
+    "cardCount": 6,
+    "dueCount": 3,
+    "wrongCount": 1,
+    "createdAt": "2026-12-26T14:50:15.836Z",
+    "updatedAt": "2026-12-26T14:53:45.938Z"
+  },
+  {
+    "id": "deck_my4phbry_226eee1e",
+    "title": "Test Deck",
+    "slug": "Test Deck",
+    "description": "",
+    "category": "Vocabulary",
+    "cardCount": 0,
+    "dueCount": 0,
+    "wrongCount": 0,
+    "createdAt": "2026-12-26T17:41:13.054Z",
+    "updatedAt": "2026-12-26T17:41:13.054Z"
+  },
+  {
+    "id": "deck_my4phkow_9dea4803",
+    "title": "Test Deck",
+    "slug": "Test Deck (hkow)",
+    "description": "",
+    "category": "Vocabulary",
+    "cardCount": 1,
+    "dueCount": 1,
+    "wrongCount": 0,
+    "createdAt": "2026-12-26T17:41:24.608Z",
+    "updatedAt": "2026-12-26T17:41:24.621Z"
+  }
+]

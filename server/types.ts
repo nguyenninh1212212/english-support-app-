@@ -102,6 +102,8 @@ export interface Flashcard {
   exampleTranslation: string;
   imageRelativePath?: string;
   audioRelativePath?: string;
+  attachmentRelativePath?: string;
+  attachmentName?: string;
   synonyms: string[];
   antonyms: string[];
   notes: string;

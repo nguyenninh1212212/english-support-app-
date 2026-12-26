@@ -158739,14 +158739,19 @@ var FileStorageService = class {
       throw new Error("Audio ch\u1EC9 h\u1ED7 tr\u1EE3 MP3, WAV, M4A, OGG.");
     }
     const dir = this.resolveSafe("flashcards", "decks", full.meta.slug);
-    const subDir = kind === "image" ? "images" : "audio";
-    const fileName = `${cardId}_${Date.now().toString(36)}${ext}`;
+    const subDir = kind === "image" ? "images" : kind === "audio" ? "audio" : "files";
+    const safeExt = ext && /^[.a-z0-9]{1,12}$/.test(ext) ? ext : "";
+    const fileName = `${cardId}_${Date.now().toString(36)}${safeExt}`;
     const dest = this.resolveWithin(dir, subDir, fileName);
     import_fs5.default.mkdirSync(import_path4.default.dirname(dest), { recursive: true });
     import_fs5.default.copyFileSync(tempFilePath, dest);
     const rel = `decks/${full.meta.slug}/${subDir}/${fileName}`;
     if (kind === "image") card.imageRelativePath = rel;
-    else card.audioRelativePath = rel;
+    else if (kind === "audio") card.audioRelativePath = rel;
+    else {
+      card.attachmentRelativePath = rel;
+      card.attachmentName = import_path4.default.basename(originalName);
+    }
     card.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     await this.writeJson(import_path4.default.join(dir, "cards.json"), full.cards);
     return card;
@@ -160227,7 +160232,7 @@ function createStudioApp({ storage: storage2, staticDir }) {
   }));
   app2.post("/api/flashcards/decks/:deckId/cards/:cardId/media/:kind", upload.single("file"), handle(async (req, res) => {
     const kind = req.params.kind;
-    if (kind !== "image" && kind !== "audio") throw new Error("Lo\u1EA1i media kh\xF4ng h\u1EE3p l\u1EC7.");
+    if (kind !== "image" && kind !== "audio" && kind !== "file") throw new Error("Lo\u1EA1i media kh\xF4ng h\u1EE3p l\u1EC7.");
     const files = getUploadedFiles(req);
     if (!files[0]) throw new Error("Ch\u01B0a ch\u1ECDn t\u1EC7p.");
     try {

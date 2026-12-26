@@ -611,7 +611,7 @@ export function ImportContentModal({
                   <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <Input
                       value={c.word}
-                      placeholder="Từ vựng"
+                      placeholder="Mặt trước"
                       onChange={(e) =>
                         setPreviewCards((prev) =>
                           prev.map((item, i) => (i === idx ? { ...item, word: e.target.value } : item))
@@ -631,7 +631,7 @@ export function ImportContentModal({
                     />
                     <Input
                       value={c.meaningVi}
-                      placeholder="Nghĩa tiếng Việt"
+                      placeholder="Mặt sau"
                       onChange={(e) =>
                         setPreviewCards((prev) =>
                           prev.map((item, i) => (i === idx ? { ...item, meaningVi: e.target.value } : item))

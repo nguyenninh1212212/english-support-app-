@@ -353,7 +353,7 @@ app.delete('/api/flashcards/decks/:deckId/cards/:cardId', handle(async (req, res
 
 app.post('/api/flashcards/decks/:deckId/cards/:cardId/media/:kind', upload.single('file'), handle(async (req, res) => {
   const kind = req.params.kind;
-  if (kind !== 'image' && kind !== 'audio') throw new Error('Loại media không hợp lệ.');
+  if (kind !== 'image' && kind !== 'audio' && kind !== 'file') throw new Error('Loại media không hợp lệ.');
   const files = getUploadedFiles(req);
   if (!files[0]) throw new Error('Chưa chọn tệp.');
   try {

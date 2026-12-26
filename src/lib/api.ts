@@ -177,7 +177,7 @@ export const api = {
       `/api/flashcards/decks/${encodeURIComponent(deckId)}/cards/${encodeURIComponent(cardId)}`,
       { method: 'DELETE' }
     ),
-  uploadCardMedia: (deckId: string, cardId: string, kind: 'image' | 'audio', file: File) => {
+  uploadCardMedia: (deckId: string, cardId: string, kind: 'image' | 'audio' | 'file', file: File) => {
     const fd = new FormData();
     fd.append('file', file);
     return request<Flashcard>(

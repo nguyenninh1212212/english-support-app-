@@ -1083,7 +1083,7 @@ export class FileStorageService {
   public async attachFlashcardMedia(
     deckId: string,
     cardId: string,
-    kind: 'image' | 'audio',
+    kind: 'image' | 'audio' | 'file',
     tempFilePath: string,
     originalName: string
   ): Promise<Flashcard> {
@@ -1098,14 +1098,19 @@ export class FileStorageService {
       throw new Error('Audio chỉ hỗ trợ MP3, WAV, M4A, OGG.');
     }
     const dir = this.resolveSafe('flashcards', 'decks', full.meta.slug);
-    const subDir = kind === 'image' ? 'images' : 'audio';
-    const fileName = `${cardId}_${Date.now().toString(36)}${ext}`;
+    const subDir = kind === 'image' ? 'images' : kind === 'audio' ? 'audio' : 'files';
+    const safeExt = ext && /^[.a-z0-9]{1,12}$/.test(ext) ? ext : '';
+    const fileName = `${cardId}_${Date.now().toString(36)}${safeExt}`;
     const dest = this.resolveWithin(dir, subDir, fileName);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(tempFilePath, dest);
     const rel = `decks/${full.meta.slug}/${subDir}/${fileName}`;
     if (kind === 'image') card.imageRelativePath = rel;
-    else card.audioRelativePath = rel;
+    else if (kind === 'audio') card.audioRelativePath = rel;
+    else {
+      card.attachmentRelativePath = rel;
+      card.attachmentName = path.basename(originalName);
+    }
     card.updatedAt = new Date().toISOString();
     await this.writeJson(path.join(dir, 'cards.json'), full.cards);
     return card;
