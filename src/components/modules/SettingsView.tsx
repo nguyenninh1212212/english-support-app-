@@ -3,6 +3,7 @@ import {
   Archive,
   CheckCircle2,
   Download,
+  FolderCheck,
   FolderOpen,
   HardDrive,
   Loader2,
@@ -23,7 +24,7 @@ import type {
   ProvidersFile,
   StorageStats,
 } from '../../types/app';
-import { Button, ConfirmDialog, Input, Textarea } from '../ui/primitives';
+import { Button, ConfirmDialog, Input, Modal, Textarea } from '../ui/primitives';
 
 type SettingsTab = 'storage' | 'backup' | 'ai' | 'preferences';
 
@@ -40,6 +41,13 @@ export function SettingsView({ onStorageChanged }: { onStorageChanged: () => voi
   const [uploadReport, setUploadReport] = useState<{ file: File; report: BackupValidationReport } | null>(null);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [confirmRestoreName, setConfirmRestoreName] = useState<string | null>(null);
+  const [existingFolderModalOpen, setExistingFolderModalOpen] = useState(false);
+  const [existingFolderInput, setExistingFolderInput] = useState('');
+  const [pendingDataDir, setPendingDataDir] = useState<{
+    path: string;
+    autoResolvedDataSubdir?: boolean;
+    detectedModules?: string[];
+  } | null>(null);
 
   const backupUploadRef = useRef<HTMLInputElement>(null);
 
@@ -85,7 +93,51 @@ export function SettingsView({ onStorageChanged }: { onStorageChanged: () => voi
     const chosen = await window.electronAPI.selectDataFolder();
     if (chosen) {
       await api.saveSettings({ customDataDirectory: chosen });
+      setPendingDataDir({ path: chosen });
       pushToast(`Đã chọn thư mục dữ liệu: ${chosen}. Khởi động lại ứng dụng để áp dụng.`, 'success');
+    }
+  };
+
+  const handleUseExistingFolder = async () => {
+    if (!window.electronAPI?.isElectron) {
+      setExistingFolderInput(settings?.customDataDirectory || stats?.dataDir || '');
+      setExistingFolderModalOpen(true);
+      return;
+    }
+    try {
+      const res = await window.electronAPI.useExistingDataFolder();
+      if (res.canceled || !res.path) return;
+      await api.saveSettings({ customDataDirectory: res.path });
+      setSettings((prev) => (prev ? { ...prev, customDataDirectory: res.path! } : prev));
+      setPendingDataDir({
+        path: res.path,
+        autoResolvedDataSubdir: res.autoResolvedDataSubdir,
+        detectedModules: res.detectedModules,
+      });
+      const modCount = res.detectedModules?.length ?? 0;
+      pushToast(
+        modCount > 0
+          ? `Đã kết nối thư mục có sẵn (${modCount} mục dữ liệu). Bấm "Khởi động lại ngay" để mở.`
+          : 'Đã lưu đường dẫn thư mục có sẵn. Khởi động lại ứng dụng để áp dụng.',
+        'success'
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Không thể chọn thư mục có sẵn', 'error');
+    }
+  };
+
+  const handleSaveExistingFolderWeb = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = existingFolderInput.trim();
+    if (!cleaned) return;
+    try {
+      const next = await api.saveSettings({ customDataDirectory: cleaned });
+      setSettings(next);
+      setPendingDataDir({ path: cleaned });
+      setExistingFolderModalOpen(false);
+      pushToast(`Đã lưu đường dẫn thư mục có sẵn: ${cleaned}.`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Không lưu được đường dẫn thư mục', 'error');
     }
   };
 
@@ -235,13 +287,27 @@ export function SettingsView({ onStorageChanged }: { onStorageChanged: () => voi
                   {stats.dataDir}
                 </div>
                 <div className="mt-1 text-xs text-[#64748B] dark:text-[#8B949E]">
-                  Chế độ: <strong>{stats.mode === 'portable' ? 'Portable (cùng cấp ứng dụng)' : stats.mode}</strong> · {stats.totalFiles} tệp · Tổng {formatBytes(stats.totalBytes)}
+                  Chế độ:{' '}
+                  <strong>
+                    {stats.mode === 'portable'
+                      ? 'Portable (cùng cấp ứng dụng)'
+                      : stats.mode === 'custom'
+                        ? 'Tùy chỉnh (thư mục riêng)'
+                        : stats.mode === 'userData'
+                          ? 'Cục bộ (AppData)'
+                          : stats.mode}
+                  </strong>{' '}
+                  · {stats.totalFiles} tệp · Tổng {formatBytes(stats.totalBytes)}
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => void handleOpenDataFolder()}>
                   <FolderOpen className="h-3.5 w-3.5" />
                   Open Data Folder
+                </Button>
+                <Button variant="primary" size="sm" onClick={() => void handleUseExistingFolder()}>
+                  <FolderCheck className="h-3.5 w-3.5" />
+                  Chọn thư mục có sẵn
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => void handleSelectCustomFolder()}>
                   Đổi vị trí data/
@@ -252,7 +318,69 @@ export function SettingsView({ onStorageChanged }: { onStorageChanged: () => voi
                 </Button>
               </div>
             </div>
+
+            {pendingDataDir && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#93C5FD] bg-[#EFF6FF] p-3.5 text-xs text-[#1E3A8A] dark:border-[#3B82F6]/50 dark:bg-[#1D4ED8]/15 dark:text-[#BFDBFE]">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-semibold">
+                    Đã chọn thư mục dữ liệu mới — cần khởi động lại để áp dụng
+                  </div>
+                  <div className="font-mono text-[11px] break-all">{pendingDataDir.path}</div>
+                  {pendingDataDir.detectedModules && (
+                    <div className="text-[11px] opacity-90">
+                      {pendingDataDir.detectedModules.length > 0
+                        ? `Phát hiện dữ liệu có sẵn: ${pendingDataDir.detectedModules.join(' · ')}${
+                            pendingDataDir.autoResolvedDataSubdir ? ' (đã tự trỏ vào thư mục con data/)' : ''
+                          }`
+                        : 'Chưa thấy thư mục con dữ liệu cũ; khi khởi động lại app sẽ tự khởi tạo cấu trúc tại đây.'}
+                    </div>
+                  )}
+                </div>
+                {window.electronAPI?.isElectron && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void window.electronAPI?.relaunchApp()}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Khởi động lại ngay
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
+
+          <Modal
+            open={existingFolderModalOpen}
+            onClose={() => setExistingFolderModalOpen(false)}
+            title="Chọn thư mục dữ liệu có sẵn"
+            description="Trong bản web, bạn có thể nhập trực tiếp đường dẫn thư mục data cũ. Trên bản Windows (.exe), nút này sẽ mở hộp thoại chọn thư mục trực tiếp trên máy."
+            maxWidth="max-w-md"
+          >
+            <form onSubmit={(e) => void handleSaveExistingFolderWeb(e)} className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-[#334155] dark:text-[#C9D1D9]">
+                  Đường dẫn thư mục dữ liệu có sẵn
+                </label>
+                <Input
+                  value={existingFolderInput}
+                  onChange={(e) => setExistingFolderInput(e.target.value)}
+                  placeholder="Ví dụ: D:\\AI-Learning-Data"
+                  className="font-mono text-xs"
+                  autoFocus
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setExistingFolderModalOpen(false)}>
+                  Hủy
+                </Button>
+                <Button type="submit" variant="primary">
+                  Lưu đường dẫn
+                </Button>
+              </div>
+            </form>
+          </Modal>
 
           <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-white dark:border-[#262D38] dark:bg-[#161B22]">
             <table className="w-full text-left text-sm">

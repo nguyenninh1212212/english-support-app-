@@ -12,27 +12,15 @@
     "updatedAt": "2026-12-26T14:53:45.938Z"
   },
   {
-    "id": "deck_my4phbry_226eee1e",
-    "title": "Test Deck",
-    "slug": "Test Deck",
-    "description": "",
-    "category": "Vocabulary",
-    "cardCount": 0,
-    "dueCount": 0,
+    "id": "deck_seed_2",
+    "title": "Software Engineering English",
+    "slug": "Software Engineering English",
+    "description": "Thuật ngữ kỹ thuật phần mềm thực tiễn dùng khi đọc tài liệu hệ thống và kiến trúc máy tính.",
+    "category": "Technology",
+    "cardCount": 4,
+    "dueCount": 4,
     "wrongCount": 0,
-    "createdAt": "2026-12-26T17:41:13.054Z",
-    "updatedAt": "2026-12-26T17:41:13.054Z"
-  },
-  {
-    "id": "deck_my4phkow_9dea4803",
-    "title": "Test Deck",
-    "slug": "Test Deck (hkow)",
-    "description": "",
-    "category": "Vocabulary",
-    "cardCount": 1,
-    "dueCount": 1,
-    "wrongCount": 0,
-    "createdAt": "2026-12-26T17:41:24.608Z",
-    "updatedAt": "2026-12-26T17:41:24.621Z"
+    "createdAt": "2026-12-26T20:02:16.714Z",
+    "updatedAt": "2026-12-26T20:02:16.714Z"
   }
 ]

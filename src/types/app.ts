@@ -90,6 +90,13 @@ declare global {
       platform: string;
       openDataFolder: () => Promise<string>;
       selectDataFolder: () => Promise<string | null>;
+      useExistingDataFolder: () => Promise<{
+        canceled: boolean;
+        path?: string;
+        autoResolvedDataSubdir?: boolean;
+        detectedModules?: string[];
+      }>;
+      relaunchApp: () => Promise<void>;
       selectAudioFiles: () => Promise<string[]>;
       selectAudioFolder: () => Promise<string | null>;
       importAudioFolder: (payload: {

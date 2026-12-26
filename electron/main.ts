@@ -24,7 +24,21 @@ interface PortablePointer {
 }
 
 function resolveDataDirectory(): { dataDir: string; mode: 'portable' | 'custom' | 'userData'; isPortable: boolean } {
-  // 1. Electron Builder Windows Portable sets PORTABLE_EXECUTABLE_DIR automatically
+  // 1. Always honor an explicitly chosen existing/custom data directory first
+  // (works for both Setup .exe and Portable .exe, and survives app reinstall)
+  const pointerPath = path.join(app.getPath('userData'), 'data-location.json');
+  if (fs.existsSync(pointerPath)) {
+    try {
+      const pointer = JSON.parse(fs.readFileSync(pointerPath, 'utf-8')) as PortablePointer;
+      if (pointer.customDataDirectory && fs.existsSync(pointer.customDataDirectory)) {
+        return { dataDir: pointer.customDataDirectory, mode: 'custom', isPortable: false };
+      }
+    } catch {
+      // fall through to default directories
+    }
+  }
+
+  // 2. Electron Builder Windows Portable sets PORTABLE_EXECUTABLE_DIR automatically
   const portableExecDir = process.env.PORTABLE_EXECUTABLE_DIR;
   if (portableExecDir) {
     return {
@@ -34,24 +48,11 @@ function resolveDataDirectory(): { dataDir: string; mode: 'portable' | 'custom' 
     };
   }
 
-  // 2. Sibling "data/" folder next to the executable (unzipped portable archive)
+  // 3. Sibling "data/" folder next to the executable (unzipped portable archive)
   const exeDir = path.dirname(app.getPath('exe'));
   const siblingDataDir = path.join(exeDir, 'data');
   if (app.isPackaged && fs.existsSync(siblingDataDir)) {
     return { dataDir: siblingDataDir, mode: 'portable', isPortable: true };
-  }
-
-  // 3. Check custom directory pointer saved in userData
-  const pointerPath = path.join(app.getPath('userData'), 'data-location.json');
-  if (fs.existsSync(pointerPath)) {
-    try {
-      const pointer = JSON.parse(fs.readFileSync(pointerPath, 'utf-8')) as PortablePointer;
-      if (pointer.customDataDirectory && fs.existsSync(pointer.customDataDirectory)) {
-        return { dataDir: pointer.customDataDirectory, mode: 'custom', isPortable: false };
-      }
-    } catch {
-      // fall through to default writable userData directory
-    }
   }
 
   // 4. Default writable directory for installed Windows/Ubuntu builds (never inside app.asar)
@@ -235,7 +236,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('desktop:selectDataFolder', async () => {
     const result = await dialog.showOpenDialog({
-      title: 'Chọn thư mục dữ liệu AI Learning Studio',
+      title: 'Chọn hoặc tạo thư mục dữ liệu mới cho AI Learning Studio',
       properties: ['openDirectory', 'createDirectory'],
     });
     if (result.canceled || !result.filePaths[0]) return null;
@@ -243,6 +244,51 @@ function registerIpcHandlers(): void {
     const pointerPath = path.join(app.getPath('userData'), 'data-location.json');
     fs.writeFileSync(pointerPath, JSON.stringify({ customDataDirectory: selected }, null, 2), 'utf-8');
     return selected;
+  });
+
+  ipcMain.handle('desktop:useExistingDataFolder', async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Chọn thư mục dữ liệu có sẵn (chứa listening, flashcards, notes...)',
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) {
+      return { canceled: true };
+    }
+
+    const KNOWN_MODULES = ['listening', 'flashcards', 'reading', 'notes', 'documents', 'dictionary', 'chats', 'settings'];
+    const detectModules = (dir: string) =>
+      KNOWN_MODULES.filter((mod) => fs.existsSync(path.join(dir, mod)));
+
+    let resolved = path.resolve(result.filePaths[0]);
+    let detectedModules = detectModules(resolved);
+    let autoResolvedDataSubdir = false;
+
+    // If user picked the parent folder containing a "data/" subfolder, auto-point inside "data/"
+    if (detectedModules.length === 0) {
+      const nestedData = path.join(resolved, 'data');
+      if (fs.existsSync(nestedData) && fs.statSync(nestedData).isDirectory()) {
+        const nestedModules = detectModules(nestedData);
+        if (nestedModules.length > 0) {
+          resolved = nestedData;
+          detectedModules = nestedModules;
+          autoResolvedDataSubdir = true;
+        }
+      }
+    }
+
+    const pointerPath = path.join(app.getPath('userData'), 'data-location.json');
+    fs.writeFileSync(pointerPath, JSON.stringify({ customDataDirectory: resolved }, null, 2), 'utf-8');
+    return {
+      canceled: false,
+      path: resolved,
+      autoResolvedDataSubdir,
+      detectedModules,
+    };
+  });
+
+  ipcMain.handle('desktop:relaunchApp', () => {
+    app.relaunch();
+    app.exit(0);
   });
 
   ipcMain.handle('desktop:selectAudioFiles', async () => {
