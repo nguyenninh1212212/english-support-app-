@@ -68,6 +68,9 @@ export interface ToastItem {
 }
 
 export type StudyMode =
+  | 'flash-check'
+  | 'small-batch'
+  | 'smart-srs'
   | 'flip'
   | 'mcq'
   | 'match-meaning'

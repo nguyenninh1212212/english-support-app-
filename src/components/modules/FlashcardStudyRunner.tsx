@@ -5,6 +5,7 @@ import {
   Check,
   Paperclip,
   RotateCcw,
+  Shuffle,
   Volume2,
   X,
 } from 'lucide-react';
@@ -57,7 +58,7 @@ export function FlashcardStudyRunner({
   const pushToast = useStudioStore((s) => s.pushToast);
   const openDictLookup = useStudioStore((s) => s.openDictLookup);
 
-  const studyPool = useMemo(() => {
+  const baseCards = useMemo(() => {
     if (mode === 'wrong-review') {
       const wrongs = cards.filter((c) => {
         const p = progressMap[c.id];
@@ -66,7 +67,34 @@ export function FlashcardStudyRunner({
       return wrongs.length > 0 ? wrongs : cards;
     }
     return cards;
-  }, [cards, mode, progressMap]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards, mode]);
+
+  const [isShuffled, setIsShuffled] = useState(false);
+  const [shuffledOrder, setShuffledOrder] = useState<string[] | null>(null);
+
+  const studyPool = useMemo(() => {
+    if (!isShuffled || !shuffledOrder) return baseCards;
+    const byId = new Map(baseCards.map((c) => [c.id, c]));
+    const ordered = shuffledOrder.map((id) => byId.get(id)).filter((c): c is Flashcard => Boolean(c));
+    const missing = baseCards.filter((c) => !shuffledOrder.includes(c.id));
+    return [...ordered, ...missing];
+  }, [baseCards, isShuffled, shuffledOrder]);
+
+  const triggerShuffle = () => {
+    setIsShuffled(true);
+    setShuffledOrder(shuffleArray(baseCards).map((c) => c.id));
+    setIndex(0);
+    setFlipped(false);
+    setFinished(false);
+  };
+
+  const resetOrder = () => {
+    setIsShuffled(false);
+    setShuffledOrder(null);
+    setIndex(0);
+    setFlipped(false);
+  };
 
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -199,6 +227,7 @@ export function FlashcardStudyRunner({
                 setAnsweredTotal(0);
                 setMatchedIds([]);
                 setMatchRightOrder(shuffleArray(matchBatch));
+                if (isShuffled) triggerShuffle();
               }}
             >
               <RotateCcw className="h-4 w-4" />
@@ -265,7 +294,38 @@ export function FlashcardStudyRunner({
           <ArrowLeft className="h-4 w-4" />
           Thoát chế độ học
         </button>
-        <div className="flex items-center gap-3 text-xs text-[#64748B] dark:text-[#8B949E] tabular-nums">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#64748B] dark:text-[#8B949E] tabular-nums">
+          {(mode === 'flip' || mode === 'wrong-review') && studyPool.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerShuffle();
+                pushToast(`Đã trộn ngẫu nhiên ${studyPool.length} thẻ.`, 'info');
+              }}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
+                isShuffled
+                  ? 'border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8] dark:border-[#3B82F6]/60 dark:bg-[#1D4ED8]/15 dark:text-[#93C5FD]'
+                  : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:bg-[#161B22] dark:text-[#C9D1D9] dark:hover:bg-[#21262D]'
+              )}
+              title="Trộn lại thứ tự các thẻ"
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+              {isShuffled ? 'Trộn lại thẻ' : 'Trộn thẻ'}
+            </button>
+          )}
+          {isShuffled && (mode === 'flip' || mode === 'wrong-review') && (
+            <button
+              type="button"
+              onClick={() => {
+                resetOrder();
+                pushToast('Đã quay về thứ tự gốc của bộ thẻ.', 'info');
+              }}
+              className="text-xs text-[#64748B] hover:text-[#0F172A] dark:text-[#8B949E] dark:hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap"
+            >
+              Thứ tự gốc
+            </button>
+          )}
           <span className="font-medium text-[#0F172A] dark:text-[#F8FAFC]">{modeMeta?.label}</span>
           <span aria-hidden="true">·</span>
           <span>

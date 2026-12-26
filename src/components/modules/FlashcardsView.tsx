@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Clock,
   Download,
   ImagePlus,
   Layers,
@@ -9,24 +10,37 @@ import {
   Pencil,
   Play,
   Plus,
+  Shuffle,
   Sparkles,
   Trash2,
   Volume2,
+  Zap,
 } from 'lucide-react';
 import { api } from '../../lib/api';
-import { exportCardsToFormat, getMediaUrl, speakEnglishWord } from '../../lib/utils';
+import {
+  classifyCardMastery,
+  groupCardsByMastery,
+  MASTERY_GROUP_META,
+  suggestStrategyForDeck,
+  type MasteryGroup,
+} from '../../lib/flashcard-study';
+import { cn, exportCardsToFormat, getMediaUrl, speakEnglishWord } from '../../lib/utils';
 import { useStudioStore } from '../../store/useStudioStore';
 import type { CardProgress, Flashcard, FlashcardDeckFull, FlashcardDeckMeta, StudyMode } from '../../types/app';
 import { Button, ConfirmDialog, EmptyState, Input, Modal, SkeletonRows, Textarea } from '../ui/primitives';
 import { FlashcardEditorModal } from './FlashcardEditorModal';
 import { FlashcardStudyRunner, STUDY_MODE_LIST } from './FlashcardStudyRunner';
 import { ImportContentModal } from './ImportContentModal';
+import { FlashCheckRunner, LargeSrsRunner, SmallBatchRunner } from './SmartStudyModes';
 
 export function FlashcardsView() {
   const [decks, setDecks] = useState<FlashcardDeckMeta[]>([]);
   const [activeDeck, setActiveDeck] = useState<FlashcardDeckFull | null>(null);
   const [loading, setLoading] = useState(true);
   const [studyMode, setStudyMode] = useState<StudyMode | null>(null);
+  const [masteryFilter, setMasteryFilter] = useState<'all' | MasteryGroup>('all');
+  const [flashCheckCardId, setFlashCheckCardId] = useState<string | null>(null);
+  const [srsInitialGroup, setSrsInitialGroup] = useState<'all' | MasteryGroup>('all');
 
   const selectedDeckId = useStudioStore((s) => s.selectedDeckId);
   const setSelectedDeckId = useStudioStore((s) => s.setSelectedDeckId);
@@ -160,6 +174,50 @@ export function FlashcardsView() {
   }
 
   // Active Study Mode Runner
+  if (activeDeck && studyMode === 'flash-check') {
+    return (
+      <FlashCheckRunner
+        deckId={activeDeck.meta.id}
+        deckTitle={activeDeck.meta.title}
+        cards={activeDeck.cards}
+        progressMap={activeDeck.progress}
+        initialCardId={flashCheckCardId}
+        onExit={() => {
+          setStudyMode(null);
+          setFlashCheckCardId(null);
+        }}
+        onProgressUpdated={handleProgressUpdated}
+      />
+    );
+  }
+
+  if (activeDeck && studyMode === 'small-batch') {
+    return (
+      <SmallBatchRunner
+        deckId={activeDeck.meta.id}
+        deckTitle={activeDeck.meta.title}
+        cards={activeDeck.cards}
+        progressMap={activeDeck.progress}
+        onExit={() => setStudyMode(null)}
+        onProgressUpdated={handleProgressUpdated}
+      />
+    );
+  }
+
+  if (activeDeck && studyMode === 'smart-srs') {
+    return (
+      <LargeSrsRunner
+        deckId={activeDeck.meta.id}
+        deckTitle={activeDeck.meta.title}
+        cards={activeDeck.cards}
+        progressMap={activeDeck.progress}
+        initialGroup={srsInitialGroup}
+        onExit={() => setStudyMode(null)}
+        onProgressUpdated={handleProgressUpdated}
+      />
+    );
+  }
+
   if (activeDeck && studyMode) {
     return (
       <FlashcardStudyRunner
@@ -176,6 +234,43 @@ export function FlashcardsView() {
 
   // Deck Detail View
   if (activeDeck) {
+    const groupedCards = groupCardsByMastery(activeDeck.cards, activeDeck.progress);
+    const recommendedStrategy = suggestStrategyForDeck(activeDeck.cards.length);
+    const visibleCards = masteryFilter === 'all' ? activeDeck.cards : groupedCards[masteryFilter];
+
+    const strategyCards = [
+      {
+        id: 'flash-check' as const,
+        icon: Zap,
+        scope: '1 thẻ · Kiểm tra chớp nhoáng',
+        title: 'Tự nhớ trước khi lật',
+        desc: 'Tự nhẩm nghĩa/công thức, kiểm tra phát âm và viết câu ví dụ trước khi lật để tránh “quen mắt nhưng không bật ra được”.',
+        action: () => {
+          setFlashCheckCardId(null);
+          setStudyMode('flash-check');
+        },
+      },
+      {
+        id: 'small-batch' as const,
+        icon: Shuffle,
+        scope: '5–20 thẻ · Cụm nhỏ',
+        title: 'Xáo trộn & đổi chiều 2 bên',
+        desc: 'Xáo trộn thứ tự liên tục, đổi chiều từ ↔ nghĩa và ghép 1–2 câu chuyện ngắn ngay dưới thẻ để nhớ nhanh.',
+        action: () => setStudyMode('small-batch'),
+      },
+      {
+        id: 'smart-srs' as const,
+        icon: Clock,
+        scope: 'Nhiều thẻ · Lô 15–20 phút',
+        title: 'Chia nhóm & lặp ngắt quãng',
+        desc: 'Bắt buộc chia 3 nhóm (Chưa nhớ / Cần ôn / Đã thuộc), đẩy thẻ yếu lên trước và hẹn giờ 15–20 phút cho đỡ ngợp.',
+        action: () => {
+          setSrsInitialGroup(groupedCards.unlearned.length > 0 ? 'unlearned' : 'all');
+          setStudyMode('smart-srs');
+        },
+      },
+    ];
+
     return (
       <div className="mx-auto max-w-6xl p-6 space-y-6">
         <input
@@ -256,10 +351,60 @@ export function FlashcardsView() {
           </div>
         </div>
 
+        {/* Adaptive Study Strategies (1 / 5-20 / Many cards) */}
+        <section className="space-y-3">
+          <h3 className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+            Chiến lược học theo số lượng thẻ
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {strategyCards.map((st) => {
+              const Icon = st.icon;
+              const isRecommended = recommendedStrategy === st.id && activeDeck.cards.length > 0;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  disabled={activeDeck.cards.length === 0}
+                  onClick={st.action}
+                  className={cn(
+                    'flex h-full flex-col justify-between rounded-xl border bg-white p-4 text-left transition-colors disabled:opacity-50 cursor-pointer dark:bg-[#161B22]',
+                    isRecommended
+                      ? 'border-[#93C5FD] bg-[#EFF6FF]/40 hover:border-[#1D4ED8] dark:border-[#3B82F6]/60 dark:bg-[#1D4ED8]/10 dark:hover:border-[#60A5FA]'
+                      : 'border-[#E2E8F0] hover:border-[#1D4ED8] dark:border-[#262D38] dark:hover:border-[#60A5FA]'
+                  )}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#64748B] dark:text-[#8B949E]">
+                        <Icon className="h-3.5 w-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
+                        {st.scope}
+                      </span>
+                      {isRecommended && (
+                        <span className="font-semibold text-[#1D4ED8] dark:text-[#60A5FA] whitespace-nowrap">
+                          Gợi ý
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2 font-display text-base font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                      {st.title}
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-[#64748B] dark:text-[#8B949E]">
+                      {st.desc}
+                    </p>
+                  </div>
+                  <div className="mt-3 text-xs font-medium text-[#1D4ED8] dark:text-[#60A5FA]">
+                    Bắt đầu ngay →
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
         {/* 11 Study Modes Grid */}
         <section className="space-y-3">
           <h3 className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-            Chọn chế độ ôn tập (11 chế độ)
+            Chọn chế độ ôn tập khác (11 chế độ)
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {STUDY_MODE_LIST.map((m) => (
@@ -279,11 +424,52 @@ export function FlashcardsView() {
           </div>
         </section>
 
-        {/* Cards List Table */}
+        {/* Cards List Table with Mastery Group Filter */}
         <section className="space-y-3">
-          <h3 className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-            Danh sách thẻ ({activeDeck.cards.length})
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+              Danh sách thẻ ({visibleCards.length}/{activeDeck.cards.length})
+            </h3>
+            {activeDeck.cards.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1 dark:bg-[#0D1117]">
+                  {[
+                    { id: 'all' as const, label: 'Tất cả', count: activeDeck.cards.length },
+                    { id: 'unlearned' as const, label: 'Chưa nhớ', count: groupedCards.unlearned.length },
+                    { id: 'review' as const, label: 'Cần ôn', count: groupedCards.review.length },
+                    { id: 'mastered' as const, label: 'Đã thuộc', count: groupedCards.mastered.length },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setMasteryFilter(tab.id)}
+                      className={cn(
+                        'rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap tabular-nums',
+                        masteryFilter === tab.id
+                          ? 'bg-white text-[#0F172A] shadow-xs dark:bg-[#21262D] dark:text-[#F8FAFC]'
+                          : 'text-[#64748B] hover:text-[#0F172A] dark:text-[#8B949E]'
+                      )}
+                    >
+                      {tab.label} ({tab.count})
+                    </button>
+                  ))}
+                </div>
+                {visibleCards.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSrsInitialGroup(masteryFilter);
+                      setStudyMode('smart-srs');
+                    }}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Ôn nhóm này
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
           {activeDeck.cards.length === 0 ? (
             <EmptyState
               icon={<Layers className="h-5 w-5" />}
@@ -309,8 +495,16 @@ export function FlashcardsView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#21262D]">
-                  {activeDeck.cards.map((card) => {
+                  {visibleCards.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-xs text-[#64748B] dark:text-[#8B949E]">
+                        Không có thẻ nào trong nhóm “{masteryFilter === 'all' ? 'Tất cả' : MASTERY_GROUP_META[masteryFilter].label}”.
+                      </td>
+                    </tr>
+                  ) : visibleCards.map((card) => {
                     const prog = activeDeck.progress[card.id];
+                    const grp = classifyCardMastery(prog);
+                    const grpMeta = MASTERY_GROUP_META[grp];
                     return (
                       <tr key={card.id} className="hover:bg-[#F8FAFC] dark:hover:bg-[#1C2128]">
                         <td className="px-4 py-3 align-top">
@@ -351,11 +545,26 @@ export function FlashcardsView() {
                         <td className="px-4 py-3 align-top hidden lg:table-cell text-xs italic text-[#475569] dark:text-[#94A3B8]">
                           {card.example || '—'}
                         </td>
-                        <td className="px-4 py-3 align-top text-center font-mono text-xs tabular-nums text-[#475569] dark:text-[#94A3B8]">
-                          {prog?.mastery ?? 0}/5
+                        <td className="px-4 py-3 align-top text-center text-xs">
+                          <div className={cn('font-medium whitespace-nowrap', grpMeta.textClass)}>
+                            {grpMeta.shortLabel}
+                          </div>
+                          <div className="font-mono text-[11px] tabular-nums text-[#64748B] dark:text-[#8B949E]">
+                            {prog?.mastery ?? 0}/5
+                          </div>
                         </td>
                         <td className="px-4 py-3 align-top text-right">
                           <div className="inline-flex items-center gap-1">
+                            <button
+                              onClick={() => {
+                                setFlashCheckCardId(card.id);
+                                setStudyMode('flash-check');
+                              }}
+                              title="Kiểm tra chớp nhoáng thẻ này"
+                              className="rounded p-1.5 text-[#1D4ED8] hover:bg-[#EFF6FF] dark:text-[#60A5FA] dark:hover:bg-[#1D4ED8]/15 cursor-pointer"
+                            >
+                              <Zap className="h-3.5 w-3.5" />
+                            </button>
                             <button
                               onClick={() => speakEnglishWord(card.word)}
                               title="Phát âm"
