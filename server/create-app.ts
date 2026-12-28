@@ -978,6 +978,33 @@ app.post('/api/reading/results', handle(async (req, res) => {
   res.json(await storage.saveReadingResult(schema.parse(req.body)));
 }));
 
+app.get('/api/reading/progress', handle((_req, res) => {
+  res.json(storage.getReadingProgressMap());
+}));
+
+app.put('/api/reading/progress/:passageId', handle(async (req, res) => {
+  const schema = z.object({
+    answers: z.record(z.string(), z.string()),
+    totalQuestions: z.number().min(0),
+    elapsedSeconds: z.number().min(0),
+  });
+  const parsed = schema.parse(req.body);
+  res.json(
+    await storage.saveReadingProgress({
+      passageId: req.params.passageId,
+      answers: parsed.answers,
+      totalQuestions: parsed.totalQuestions,
+      elapsedSeconds: parsed.elapsedSeconds,
+      completed: false,
+    })
+  );
+}));
+
+app.delete('/api/reading/progress/:passageId', handle(async (req, res) => {
+  await storage.resetReadingProgress(req.params.passageId);
+  res.json({ ok: true });
+}));
+
 // -----------------------------------------------------------------------------
 // Documents Library
 // -----------------------------------------------------------------------------

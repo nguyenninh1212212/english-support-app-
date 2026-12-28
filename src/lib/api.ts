@@ -17,6 +17,7 @@ import type {
   OverviewResponse,
   ProvidersFile,
   ReadingPassage,
+  ReadingProgress,
   ReadingResult,
   StorageStats,
 } from '../types/app';
@@ -259,6 +260,20 @@ export const api = {
       method: 'POST',
       headers: jsonHeaders,
       body: JSON.stringify(result),
+    }),
+  getReadingProgressMap: () => request<Record<string, ReadingProgress>>('/api/reading/progress'),
+  saveReadingProgress: (
+    passageId: string,
+    payload: { answers: Record<string, string>; totalQuestions: number; elapsedSeconds: number }
+  ) =>
+    request<ReadingProgress>(`/api/reading/progress/${encodeURIComponent(passageId)}`, {
+      method: 'PUT',
+      headers: jsonHeaders,
+      body: JSON.stringify(payload),
+    }),
+  resetReadingProgress: (passageId: string) =>
+    request<{ ok: boolean }>(`/api/reading/progress/${encodeURIComponent(passageId)}`, {
+      method: 'DELETE',
     }),
 
   // Documents

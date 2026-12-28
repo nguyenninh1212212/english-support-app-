@@ -22,6 +22,7 @@ import type {
   NoteItem,
   ProvidersFile,
   ReadingPassage,
+  ReadingProgress,
   ReadingResult,
   StorageCategoryStat,
   StorageStats,
@@ -54,6 +55,7 @@ const DATA_SUBDIRS = [
   'reading',
   'reading/passages',
   'reading/exercises',
+  'reading/progress',
   'reading/results',
   'listening',
   'listening/books',
@@ -1274,6 +1276,49 @@ export class FileStorageService {
   public async deleteReadingPassage(id: string): Promise<void> {
     const file = this.resolveSafe('reading', 'passages', `${id}.json`);
     if (fs.existsSync(file)) fs.unlinkSync(file);
+    await this.resetReadingProgress(id);
+  }
+
+  public getReadingProgressMap(): Record<string, ReadingProgress> {
+    const dir = this.resolveSafe('reading', 'progress');
+    if (!fs.existsSync(dir)) return {};
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+    const map: Record<string, ReadingProgress> = {};
+    for (const f of files) {
+      const item = this.readJson<ReadingProgress | null>(path.join(dir, f), null);
+      if (item && item.passageId) map[item.passageId] = item;
+    }
+    return map;
+  }
+
+  public async saveReadingProgress(input: {
+    passageId: string;
+    answers: Record<string, string>;
+    totalQuestions: number;
+    elapsedSeconds: number;
+    completed?: boolean;
+    lastResult?: ReadingResult;
+  }): Promise<ReadingProgress> {
+    const safePassageId = slugifyName(input.passageId);
+    const answeredCount = Object.values(input.answers).filter((v) => String(v || '').trim().length > 0).length;
+    const rec: ReadingProgress = {
+      passageId: input.passageId,
+      answers: input.answers,
+      answeredCount,
+      totalQuestions: Math.max(0, input.totalQuestions),
+      elapsedSeconds: Math.max(0, Math.round(input.elapsedSeconds)),
+      completed: Boolean(input.completed),
+      ...(input.lastResult ? { lastResult: input.lastResult } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    await this.writeJson(this.resolveSafe('reading', 'progress', `${safePassageId}.json`), rec);
+    return rec;
+  }
+
+  public async resetReadingProgress(passageId: string): Promise<void> {
+    const safePassageId = slugifyName(passageId);
+    const file = this.resolveSafe('reading', 'progress', `${safePassageId}.json`);
+    if (fs.existsSync(file)) fs.unlinkSync(file);
   }
 
   public getReadingResults(): ReadingResult[] {
@@ -1292,6 +1337,14 @@ export class FileStorageService {
       completedAt: new Date().toISOString(),
     };
     await this.writeJson(this.resolveSafe('reading', 'results', `${rec.id}.json`), rec);
+    await this.saveReadingProgress({
+      passageId: result.passageId,
+      answers: result.answers,
+      totalQuestions: result.total,
+      elapsedSeconds: result.durationSeconds,
+      completed: true,
+      lastResult: rec,
+    });
     return rec;
   }
 

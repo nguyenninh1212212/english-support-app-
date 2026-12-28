@@ -1,10 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
   BookText,
   CheckCircle2,
+  Clock,
+  Loader2,
   Plus,
+  RotateCcw,
+  Save,
   Trash2,
   Upload,
   XCircle,
@@ -12,19 +16,40 @@ import {
 import { api } from '../../lib/api';
 import { cn, formatShortDate } from '../../lib/utils';
 import { useStudioStore } from '../../store/useStudioStore';
-import type { ReadingPassage, ReadingResult } from '../../types/app';
-import { Button, EmptyState, Input, Modal, SkeletonRows, Textarea } from '../ui/primitives';
+import type { ReadingPassage, ReadingProgress, ReadingResult } from '../../types/app';
+import { Button, ConfirmDialog, EmptyState, Input, Modal, SkeletonRows, Textarea } from '../ui/primitives';
 import { ImportContentModal } from './ImportContentModal';
+
+function formatElapsed(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function formatTimeOfDay(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
 
 export function ReadingView() {
   const [passages, setPassages] = useState<ReadingPassage[]>([]);
   const [results, setResults] = useState<ReadingResult[]>([]);
+  const [progressMap, setProgressMap] = useState<Record<string, ReadingProgress>>({});
   const [active, setActive] = useState<ReadingPassage | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState<ReadingResult | null>(null);
   const [startedAt, setStartedAt] = useState<number>(Date.now());
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [savingProgress, setSavingProgress] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [confirmResetTarget, setConfirmResetTarget] = useState<ReadingPassage | null>(null);
+
+  const baseElapsedRef = useRef<number>(0);
+  const dirtyRef = useRef<boolean>(false);
 
   const [newOpen, setNewOpen] = useState(false);
   const [importQuizOpen, setImportQuizOpen] = useState(false);
@@ -37,9 +62,14 @@ export function ReadingView() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [p, r] = await Promise.all([api.getPassages(), api.getReadingResults()]);
+      const [p, r, prog] = await Promise.all([
+        api.getPassages(),
+        api.getReadingResults(),
+        api.getReadingProgressMap(),
+      ]);
       setPassages(p);
       setResults(r);
+      setProgressMap(prog);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Lỗi tải bài đọc', 'error');
     } finally {
@@ -51,17 +81,103 @@ export function ReadingView() {
     void loadAll();
   }, [loadAll]);
 
+  const openPassage = useCallback(
+    (passage: ReadingPassage, mapOverride?: Record<string, ReadingProgress>) => {
+      const map = mapOverride || progressMap;
+      const saved = map[passage.id];
+      setActive(passage);
+      if (saved) {
+        setAnswers(saved.answers || {});
+        setSubmitted(saved.completed && saved.lastResult ? saved.lastResult : null);
+        baseElapsedRef.current = saved.elapsedSeconds || 0;
+        setElapsedSeconds(saved.elapsedSeconds || 0);
+        setLastSavedAt(saved.updatedAt || null);
+      } else {
+        setAnswers({});
+        setSubmitted(null);
+        baseElapsedRef.current = 0;
+        setElapsedSeconds(0);
+        setLastSavedAt(null);
+      }
+      setStartedAt(Date.now());
+      dirtyRef.current = false;
+    },
+    [progressMap]
+  );
+
   useEffect(() => {
     if (!selectedReadingId || loading) return;
     const match = passages.find((p) => p.id === selectedReadingId);
     if (match) {
-      setActive(match);
-      setAnswers({});
-      setSubmitted(null);
-      setStartedAt(Date.now());
+      openPassage(match);
     }
     setSelectedReadingId(null);
-  }, [selectedReadingId, passages, loading, setSelectedReadingId]);
+  }, [selectedReadingId, passages, loading, setSelectedReadingId, openPassage]);
+
+  // Live timer while reading/answering an unsubmitted passage
+  useEffect(() => {
+    if (!active || submitted || active.questions.length === 0) return;
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(baseElapsedRef.current + Math.round((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [active, submitted, startedAt]);
+
+  const persistProgress = useCallback(
+    async (passage: ReadingPassage, nextAnswers: Record<string, string>, showToast = false) => {
+      const totalElapsed = baseElapsedRef.current + Math.round((Date.now() - startedAt) / 1000);
+      setSavingProgress(true);
+      try {
+        const saved = await api.saveReadingProgress(passage.id, {
+          answers: nextAnswers,
+          totalQuestions: passage.questions.length,
+          elapsedSeconds: totalElapsed,
+        });
+        setProgressMap((prev) => ({ ...prev, [passage.id]: saved }));
+        setLastSavedAt(saved.updatedAt);
+        dirtyRef.current = false;
+        if (showToast) {
+          pushToast(`Đã lưu tiến trình (${saved.answeredCount}/${saved.totalQuestions} câu).`, 'success');
+        }
+      } catch (err) {
+        if (showToast) {
+          pushToast(err instanceof Error ? err.message : 'Không lưu được tiến trình', 'error');
+        }
+      } finally {
+        setSavingProgress(false);
+      }
+    },
+    [startedAt, pushToast]
+  );
+
+  // Debounced auto-save whenever user updates an answer
+  useEffect(() => {
+    if (!active || submitted || active.questions.length === 0 || !dirtyRef.current) return;
+    const timer = window.setTimeout(() => {
+      void persistProgress(active, answers, false);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [active, submitted, answers, persistProgress]);
+
+  const updateAnswer = (questionId: string, value: string) => {
+    dirtyRef.current = true;
+    setAnswers((prev) => ({ ...prev, [questionId]: value }));
+  };
+
+  const answeredCount = useMemo(() => {
+    if (!active) return 0;
+    return active.questions.filter((q) => (answers[q.id] || '').trim().length > 0).length;
+  }, [active, answers]);
+
+  const handleBackToList = async () => {
+    if (active && !submitted && active.questions.length > 0 && dirtyRef.current) {
+      await persistProgress(active, answers, false);
+    }
+    setActive(null);
+    setAnswers({});
+    setSubmitted(null);
+    dirtyRef.current = false;
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,7 +185,7 @@ export function ReadingView() {
     try {
       const saved = await api.savePassage({ ...form, questions: [] });
       setPassages((prev) => [saved, ...prev]);
-      setActive(saved);
+      openPassage(saved);
       setNewOpen(false);
       setForm({ title: '', source: '', level: 'B2', topic: 'Academic', content: '' });
       pushToast('Đã lưu bài đọc vào data/reading/passages/.', 'success');
@@ -82,6 +198,11 @@ export function ReadingView() {
     try {
       await api.deletePassage(id);
       setPassages((prev) => prev.filter((p) => p.id !== id));
+      setProgressMap((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       if (active?.id === id) setActive(null);
       pushToast('Đã xóa bài đọc.', 'info');
     } catch (err) {
@@ -98,7 +219,7 @@ export function ReadingView() {
     }
     const total = active.questions.length;
     const percentage = Math.round((score / total) * 100);
-    const durationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+    const durationSeconds = Math.max(1, baseElapsedRef.current + Math.round((Date.now() - startedAt) / 1000));
     try {
       const saved = await api.saveReadingResult({
         passageId: active.id,
@@ -109,11 +230,54 @@ export function ReadingView() {
         answers,
         durationSeconds,
       });
+      dirtyRef.current = false;
       setSubmitted(saved);
+      setElapsedSeconds(durationSeconds);
       setResults((prev) => [saved, ...prev]);
+      setProgressMap((prev) => ({
+        ...prev,
+        [active.id]: {
+          passageId: active.id,
+          answers,
+          answeredCount: active.questions.filter((q) => (answers[q.id] || '').trim().length > 0).length,
+          totalQuestions: total,
+          elapsedSeconds: durationSeconds,
+          completed: true,
+          lastResult: saved,
+          updatedAt: saved.completedAt,
+        },
+      }));
+      setLastSavedAt(saved.completedAt);
       pushToast(`Hoàn thành bài đọc: ${score}/${total} (${percentage}%)`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Không lưu được kết quả', 'error');
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    if (!confirmResetTarget) return;
+    const targetId = confirmResetTarget.id;
+    try {
+      await api.resetReadingProgress(targetId);
+      setProgressMap((prev) => {
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+      if (active?.id === targetId) {
+        setAnswers({});
+        setSubmitted(null);
+        baseElapsedRef.current = 0;
+        setElapsedSeconds(0);
+        setStartedAt(Date.now());
+        setLastSavedAt(null);
+        dirtyRef.current = false;
+      }
+      pushToast(`Đã reset tiến trình bài “${confirmResetTarget.title}”.`, 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Không thể reset tiến trình', 'error');
+    } finally {
+      setConfirmResetTarget(null);
     }
   };
 
@@ -133,21 +297,42 @@ export function ReadingView() {
   }
 
   if (active) {
+    const hasProgress = answeredCount > 0 || Boolean(submitted) || Boolean(progressMap[active.id]);
+    const pctDone = active.questions.length > 0 ? Math.round((answeredCount / active.questions.length) * 100) : 0;
+
     return (
       <div className="mx-auto max-w-6xl p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
-            onClick={() => {
-              setActive(null);
-              setAnswers({});
-              setSubmitted(null);
-            }}
+            onClick={() => void handleBackToList()}
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[#475569] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
             Quay lại danh sách bài đọc
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {active.questions.length > 0 && !submitted && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={savingProgress}
+                onClick={() => void persistProgress(active, answers, true)}
+              >
+                {savingProgress ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                Lưu tiến trình
+              </Button>
+            )}
+            {active.questions.length > 0 && hasProgress && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmResetTarget(active)}
+                className="text-[#DC2626] hover:bg-[#FEF2F2] hover:text-[#B91C1C] dark:text-[#F87171] dark:hover:bg-[#450A0A]/40"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset tiến trình
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={handleSelectionLookup}>
               <BookOpen className="h-3.5 w-3.5" />
               Tra từ đang bôi đen
@@ -176,9 +361,45 @@ export function ReadingView() {
 
           {/* Comprehension Exercise */}
           <aside className="lg:col-span-5 rounded-xl border border-[#E2E8F0] bg-white p-6 space-y-5 dark:border-[#262D38] dark:bg-[#161B22]">
-            <h3 className="font-display text-base font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-              Bài tập đọc hiểu ({active.questions.length} câu)
-            </h3>
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-base font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                  Bài tập đọc hiểu ({active.questions.length} câu)
+                </h3>
+                {active.questions.length > 0 && (
+                  <div className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-[#64748B] dark:text-[#8B949E]">
+                    <Clock className="h-3.5 w-3.5" />
+                    {formatElapsed(elapsedSeconds)}
+                  </div>
+                )}
+              </div>
+
+              {active.questions.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] dark:text-[#8B949E] tabular-nums">
+                    <span>
+                      Đã trả lời <strong>{answeredCount}</strong>/{active.questions.length} câu ({pctDone}%)
+                    </span>
+                    <span>
+                      {savingProgress
+                        ? 'Đang lưu...'
+                        : lastSavedAt
+                          ? `Đã lưu lúc ${formatTimeOfDay(lastSavedAt)}`
+                          : 'Tự động lưu khi làm bài'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#21262D]">
+                    <div
+                      className={cn(
+                        'h-full transition-all duration-200',
+                        submitted ? 'bg-[#16A34A] dark:bg-[#4ADE80]' : 'bg-[#1D4ED8] dark:bg-[#60A5FA]'
+                      )}
+                      style={{ width: `${pctDone}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
 
             {active.questions.length === 0 ? (
               <p className="text-xs text-[#64748B] dark:text-[#8B949E]">
@@ -199,7 +420,7 @@ export function ReadingView() {
                         <Input
                           value={answers[q.id] || ''}
                           disabled={Boolean(submitted)}
-                          onChange={(e) => setAnswers((s) => ({ ...s, [q.id]: e.target.value }))}
+                          onChange={(e) => updateAnswer(q.id, e.target.value)}
                           placeholder="Nhập từ còn thiếu..."
                         />
                       ) : (
@@ -219,7 +440,7 @@ export function ReadingView() {
                                 name={q.id}
                                 disabled={Boolean(submitted)}
                                 checked={answers[q.id] === opt}
-                                onChange={() => setAnswers((s) => ({ ...s, [q.id]: opt }))}
+                                onChange={() => updateAnswer(q.id, opt)}
                                 className="accent-[#1D4ED8]"
                               />
                               <span>{opt}</span>
@@ -255,7 +476,7 @@ export function ReadingView() {
 
                 {!submitted ? (
                   <Button variant="primary" className="w-full" onClick={() => void handleSubmitQuiz()}>
-                    Nộp bài & Chấm điểm
+                    Nộp bài &amp; Chấm điểm
                   </Button>
                 ) : (
                   <div className="rounded-lg bg-[#F8FAFC] p-4 text-center dark:bg-[#0D1117]">
@@ -266,13 +487,10 @@ export function ReadingView() {
                       variant="outline"
                       size="sm"
                       className="mt-3"
-                      onClick={() => {
-                        setAnswers({});
-                        setSubmitted(null);
-                        setStartedAt(Date.now());
-                      }}
+                      onClick={() => setConfirmResetTarget(active)}
                     >
-                      Làm lại
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Làm lại (Reset tiến trình)
                     </Button>
                   </div>
                 )}
@@ -280,6 +498,16 @@ export function ReadingView() {
             )}
           </aside>
         </div>
+
+        <ConfirmDialog
+          open={Boolean(confirmResetTarget)}
+          title="Reset tiến trình làm bài?"
+          message={`Toàn bộ đáp án đang lưu và đồng hồ làm bài của “${confirmResetTarget?.title}” sẽ được xóa về 0. Lịch sử điểm đã nộp trước đó vẫn được giữ nguyên.`}
+          confirmLabel="Reset ngay"
+          danger
+          onConfirm={() => void handleConfirmReset()}
+          onCancel={() => setConfirmResetTarget(null)}
+        />
       </div>
     );
   }
@@ -288,7 +516,8 @@ export function ReadingView() {
     <div className="mx-auto max-w-6xl p-6 space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <p className="text-sm text-[#64748B] dark:text-[#8B949E]">
-          Bài đọc và kết quả luyện tập được lưu cục bộ tại <code className="font-mono text-xs">data/reading/</code> (hoạt động ngoại tuyến).
+          Bài đọc, tiến trình đang làm và kết quả luyện tập được lưu cục bộ tại{' '}
+          <code className="font-mono text-xs">data/reading/</code> (hoạt động ngoại tuyến).
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => setImportQuizOpen(true)}>
@@ -310,40 +539,95 @@ export function ReadingView() {
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {passages.map((p) => (
-            <div
-              key={p.id}
-              onClick={() => {
-                setActive(p);
-                setAnswers({});
-                setSubmitted(null);
-                setStartedAt(Date.now());
-              }}
-              className="group rounded-xl border border-[#E2E8F0] bg-white p-5 transition-colors hover:border-[#94A3B8] dark:border-[#262D38] dark:bg-[#161B22] cursor-pointer"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <h3 className="font-display text-base font-semibold text-[#0F172A] group-hover:text-[#1D4ED8] dark:text-[#F8FAFC] dark:group-hover:text-[#60A5FA]">
-                  {p.title}
-                </h3>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleDelete(p.id);
-                  }}
-                  className="rounded p-1 text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
-                  title="Xóa bài đọc"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+          {passages.map((p) => {
+            const prog = progressMap[p.id];
+            const inProgress = Boolean(prog && !prog.completed && prog.answeredCount > 0);
+            const completed = Boolean(prog?.completed && prog.lastResult);
+            const pct =
+              p.questions.length > 0 && prog
+                ? Math.min(100, Math.round((prog.answeredCount / p.questions.length) * 100))
+                : 0;
+
+            return (
+              <div
+                key={p.id}
+                onClick={() => openPassage(p)}
+                className="group rounded-xl border border-[#E2E8F0] bg-white p-5 transition-colors hover:border-[#94A3B8] dark:border-[#262D38] dark:bg-[#161B22] cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="font-display text-base font-semibold text-[#0F172A] group-hover:text-[#1D4ED8] dark:text-[#F8FAFC] dark:group-hover:text-[#60A5FA]">
+                    {p.title}
+                  </h3>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {prog && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmResetTarget(p);
+                        }}
+                        className="rounded p-1 text-[#94A3B8] hover:text-[#1D4ED8] dark:hover:text-[#60A5FA] cursor-pointer"
+                        title="Reset tiến trình bài đọc này"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDelete(p.id);
+                      }}
+                      className="rounded p-1 text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
+                      title="Xóa bài đọc"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#64748B] dark:text-[#8B949E] tabular-nums">
+                  <span>{p.level}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{p.topic}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{p.wordCount} từ</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{p.questions.length} câu hỏi</span>
+                  {inProgress && prog && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-medium text-[#1D4ED8] dark:text-[#60A5FA]">
+                        Đang làm {prog.answeredCount}/{p.questions.length} ({formatElapsed(prog.elapsedSeconds)})
+                      </span>
+                    </>
+                  )}
+                  {completed && prog?.lastResult && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-medium text-[#15803D] dark:text-[#4ADE80]">
+                        Đã nộp {prog.lastResult.score}/{prog.lastResult.total} ({prog.lastResult.percentage}%)
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <p className="mt-3 line-clamp-3 text-xs leading-relaxed text-[#475569] dark:text-[#94A3B8]">
+                  {p.content}
+                </p>
+
+                {p.questions.length > 0 && prog && (
+                  <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#21262D]">
+                    <div
+                      className={cn(
+                        'h-full transition-all',
+                        completed ? 'bg-[#16A34A] dark:bg-[#4ADE80]' : 'bg-[#1D4ED8] dark:bg-[#60A5FA]'
+                      )}
+                      style={{ width: `${completed ? 100 : pct}%` }}
+                    />
+                  </div>
+                )}
               </div>
-              <div className="mt-1 text-xs text-[#64748B] dark:text-[#8B949E] tabular-nums">
-                {p.level} · {p.topic} · {p.wordCount} từ · {p.questions.length} câu hỏi
-              </div>
-              <p className="mt-3 line-clamp-3 text-xs leading-relaxed text-[#475569] dark:text-[#94A3B8]">
-                {p.content}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -424,12 +708,19 @@ export function ReadingView() {
         onQuizSaved={(saved, openNow) => {
           setPassages((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
           if (openNow) {
-            setActive(saved);
-            setAnswers({});
-            setSubmitted(null);
-            setStartedAt(Date.now());
+            openPassage(saved);
           }
         }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmResetTarget)}
+        title="Reset tiến trình làm bài?"
+        message={`Toàn bộ đáp án đang lưu và đồng hồ làm bài của “${confirmResetTarget?.title}” sẽ được xóa về 0. Lịch sử điểm đã nộp trước đó vẫn được giữ nguyên.`}
+        confirmLabel="Reset ngay"
+        danger
+        onConfirm={() => void handleConfirmReset()}
+        onCancel={() => setConfirmResetTarget(null)}
       />
     </div>
   );

@@ -180,6 +180,17 @@ export interface ReadingResult {
   completedAt: string;
 }
 
+export interface ReadingProgress {
+  passageId: string;
+  answers: Record<string, string>;
+  answeredCount: number;
+  totalQuestions: number;
+  elapsedSeconds: number;
+  completed: boolean;
+  lastResult?: ReadingResult;
+  updatedAt: string;
+}
+
 export type DocumentCategory = 'pdf' | 'word' | 'excel' | 'slides' | 'extracted';
 
 export interface DocumentItem {

@@ -20,6 +20,7 @@ export type {
   NoteItem,
   ProvidersFile,
   ReadingPassage,
+  ReadingProgress,
   ReadingQuestion,
   ReadingResult,
   StorageCategoryStat,
