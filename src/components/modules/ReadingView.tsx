@@ -7,6 +7,7 @@ import {
   Clock,
   Eye,
   EyeOff,
+  ListOrdered,
   Loader2,
   PanelLeft,
   PanelRight,
@@ -14,6 +15,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Shuffle,
   Trash2,
   Upload,
   XCircle,
@@ -61,6 +63,25 @@ function readInitialReadingLayout(): ReadingLayout {
   return 'left';
 }
 
+function shuffleIds(ids: string[]): string[] {
+  const arr = [...ids];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  // If >1 item and order stayed identical, swap first two so user clearly sees shuffling happened
+  if (arr.length > 1 && arr.every((id, idx) => id === ids[idx])) {
+    [arr[0], arr[1]] = [arr[1], arr[0]];
+  }
+  return arr;
+}
+
+interface RetryFilter {
+  ids: string[];
+  wrongCount: number;
+  unansweredCount: number;
+}
+
 export function ReadingView() {
   const [passages, setPassages] = useState<ReadingPassage[]>([]);
   const [results, setResults] = useState<ReadingResult[]>([]);
@@ -78,6 +99,8 @@ export function ReadingView() {
   const [showAnswersAfterSelect, setShowAnswersAfterSelect] = useState<boolean>(readInitialShowAnswers);
   const [passageLayout, setPassageLayout] = useState<ReadingLayout>(readInitialReadingLayout);
   const [committedFillIds, setCommittedFillIds] = useState<Record<string, boolean>>({});
+  const [retryFilter, setRetryFilter] = useState<RetryFilter | null>(null);
+  const [shuffledQuestionIds, setShuffledQuestionIds] = useState<string[] | null>(null);
 
   const baseElapsedRef = useRef<number>(0);
   const dirtyRef = useRef<boolean>(false);
@@ -155,6 +178,8 @@ export function ReadingView() {
         setLastSavedAt(null);
       }
       setStartedAt(Date.now());
+      setRetryFilter(null);
+      setShuffledQuestionIds(null);
       dirtyRef.current = false;
       lastPeriodicSaveRef.current = saved?.elapsedSeconds || 0;
       if (saveTimerRef.current) {
@@ -325,6 +350,79 @@ export function ReadingView() {
     return active.questions.filter((q) => (answers[q.id] || '').trim().length > 0).length;
   }, [active, answers]);
 
+  const startRetryQuestions = useCallback(
+    async (
+      passage: ReadingPassage,
+      currentAnswers: Record<string, string>,
+      targetIds: string[],
+      wrongIds: string[],
+      unansweredCount: number
+    ) => {
+      if (targetIds.length === 0) return;
+      clearPendingAutoSave();
+      const wrongSet = new Set(wrongIds);
+      const nextAnswers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(currentAnswers)) {
+        if (!wrongSet.has(key)) nextAnswers[key] = value;
+      }
+      setCommittedFillIds((prev) => {
+        const next = { ...prev };
+        for (const id of wrongIds) delete next[id];
+        return next;
+      });
+      setAnswers(nextAnswers);
+      setSubmitted(null);
+      setRetryFilter({
+        ids: targetIds,
+        wrongCount: wrongIds.length,
+        unansweredCount,
+      });
+      setStartedAt(Date.now());
+      dirtyRef.current = false;
+      try {
+        const saved = await api.saveReadingProgress(passage.id, {
+          answers: nextAnswers,
+          totalQuestions: passage.questions.length,
+          elapsedSeconds: baseElapsedRef.current,
+        });
+        setProgressMap((prev) => ({ ...prev, [passage.id]: saved }));
+        setLastSavedAt(saved.updatedAt);
+      } catch {
+        // local state already updated; auto-save will retry on next change
+      }
+      const parts: string[] = [];
+      if (wrongIds.length > 0) parts.push(`${wrongIds.length} câu sai`);
+      if (unansweredCount > 0) parts.push(`${unansweredCount} câu chưa làm`);
+      pushToast(`Đang lọc ${parts.join(' + ')} (các câu đúng đã được giữ nguyên).`, 'info');
+    },
+    [clearPendingAutoSave, pushToast]
+  );
+
+  const openRetryFromList = useCallback(
+    (passage: ReadingPassage) => {
+      const saved = progressMap[passage.id];
+      const savedAnswers = saved?.answers || {};
+      const wrongIds: string[] = [];
+      const unansweredIds: string[] = [];
+      for (const q of passage.questions) {
+        const given = (savedAnswers[q.id] || '').trim();
+        if (!given) {
+          unansweredIds.push(q.id);
+        } else if (given.toLowerCase() !== q.answer.trim().toLowerCase()) {
+          wrongIds.push(q.id);
+        }
+      }
+      const targetIds = [...wrongIds, ...unansweredIds];
+      openPassage(passage);
+      if (targetIds.length > 0) {
+        baseElapsedRef.current = saved?.elapsedSeconds || 0;
+        setElapsedSeconds(saved?.elapsedSeconds || 0);
+        void startRetryQuestions(passage, savedAnswers, targetIds, wrongIds, unansweredIds.length);
+      }
+    },
+    [progressMap, openPassage, startRetryQuestions]
+  );
+
   const handleBackToList = async () => {
     clearPendingAutoSave();
     if (active && !submitted && active.questions.length > 0 && dirtyRef.current) {
@@ -333,6 +431,8 @@ export function ReadingView() {
     setActive(null);
     setAnswers({});
     setSubmitted(null);
+    setRetryFilter(null);
+    setShuffledQuestionIds(null);
     dirtyRef.current = false;
   };
 
@@ -394,6 +494,7 @@ export function ReadingView() {
       });
       dirtyRef.current = false;
       setSubmitted(saved);
+      setRetryFilter(null);
       setElapsedSeconds(durationSeconds);
       setResults((prev) => [saved, ...prev]);
       setProgressMap((prev) => ({
@@ -431,6 +532,8 @@ export function ReadingView() {
         setAnswers({});
         setSubmitted(null);
         setCommittedFillIds({});
+        setRetryFilter(null);
+        setShuffledQuestionIds(null);
         baseElapsedRef.current = 0;
         lastPeriodicSaveRef.current = 0;
         setElapsedSeconds(0);
@@ -693,6 +796,36 @@ export function ReadingView() {
                   </div>
 
                   {renderAnswerModeToggle(true)}
+
+                  {active.questions.length > 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className="text-[11px] text-[#64748B] dark:text-[#8B949E]">
+                        {shuffledQuestionIds ? 'Đang hiển thị thứ tự ngẫu nhiên' : 'Đang hiển thị thứ tự gốc'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setShuffledQuestionIds(shuffleIds(active.questions.map((q) => q.id)))}
+                        >
+                          <Shuffle className="h-3.5 w-3.5" />
+                          {shuffledQuestionIds ? 'Đảo lại' : 'Đảo câu'}
+                        </Button>
+                        {shuffledQuestionIds && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setShuffledQuestionIds(null)}
+                          >
+                            <ListOrdered className="h-3.5 w-3.5" />
+                            Xếp lại như cũ
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -701,22 +834,87 @@ export function ReadingView() {
               <p className="text-xs text-[#64748B] dark:text-[#8B949E]">
                 Bài đọc này chưa kèm câu hỏi trắc nghiệm. Bạn có thể đọc ngoại tuyến và tra từ trực tiếp.
               </p>
-            ) : (
-              <div className="space-y-5">
-                {active.questions.map((q, idx) => {
-                  const userAnswer = (answers[q.id] || '').trim();
-                  const hasAnswered = userAnswer.length > 0;
-                  const normalizedCorrect = q.answer.trim().toLowerCase();
-                  const isCorrect = hasAnswered && userAnswer.toLowerCase() === normalizedCorrect;
-                  const revealAnswer =
-                    Boolean(submitted) ||
-                    (showAnswersAfterSelect && hasAnswered && (q.type !== 'fill' || Boolean(committedFillIds[q.id])));
+            ) : (() => {
+              const wrongIds: string[] = [];
+              const unansweredIds: string[] = [];
+              for (const q of active.questions) {
+                const given = (answers[q.id] || '').trim();
+                if (!given) {
+                  unansweredIds.push(q.id);
+                } else if (submitted) {
+                  if (given.toLowerCase() !== q.answer.trim().toLowerCase()) {
+                    wrongIds.push(q.id);
+                  }
+                } else if (showAnswersAfterSelect) {
+                  if ((q.type !== 'fill' || Boolean(committedFillIds[q.id])) && given.toLowerCase() !== q.answer.trim().toLowerCase()) {
+                    wrongIds.push(q.id);
+                  }
+                }
+              }
+              const wrongAndUnansweredIds = [...wrongIds, ...unansweredIds];
 
-                  return (
-                    <div key={q.id} className="space-y-2 border-b border-[#E2E8F0] pb-4 last:border-b-0 dark:border-[#21262D]">
-                      <div className="text-sm font-medium text-[#0F172A] dark:text-[#F8FAFC]">
-                        {idx + 1}. {q.prompt}
-                      </div>
+              const indexedById = new Map(active.questions.map((q, idx) => [q.id, { q, idx }]));
+              const orderedQuestions = shuffledQuestionIds
+                ? shuffledQuestionIds
+                    .map((id) => indexedById.get(id))
+                    .filter((item): item is { q: ReadingPassage['questions'][number]; idx: number } => Boolean(item))
+                : active.questions.map((q, idx) => ({ q, idx }));
+
+              const retrySet = retryFilter ? new Set(retryFilter.ids) : null;
+              const displayedQuestions = retrySet
+                ? orderedQuestions.filter(({ q }) => retrySet.has(q.id))
+                : orderedQuestions;
+
+              const keptCorrectCount = retrySet ? Math.max(0, active.questions.length - retrySet.size) : 0;
+
+              return (
+                <div className="space-y-5">
+                  {retryFilter && retrySet && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/40 bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E] dark:border-[#F59E0B]/30 dark:bg-[#451A03]/30 dark:text-[#FCD34D]">
+                      <span className="tabular-nums">
+                        Đang lọc <strong>{retrySet.size}</strong> câu
+                        {retryFilter.wrongCount > 0 && retryFilter.unansweredCount > 0
+                          ? ` (${retryFilter.wrongCount} sai · ${retryFilter.unansweredCount} chưa làm)`
+                          : retryFilter.wrongCount > 0
+                            ? ' sai'
+                            : ' chưa làm'}
+                        {keptCorrectCount > 0 ? ` — giữ nguyên ${keptCorrectCount} câu đúng` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setRetryFilter(null)}
+                        className="font-medium underline underline-offset-2 hover:opacity-80 cursor-pointer"
+                      >
+                        Hiện tất cả
+                      </button>
+                    </div>
+                  )}
+
+                  {displayedQuestions.map(({ q, idx }, displayPos) => {
+                    const userAnswer = (answers[q.id] || '').trim();
+                    const hasAnswered = userAnswer.length > 0;
+                    const normalizedCorrect = q.answer.trim().toLowerCase();
+                    const isCorrect = hasAnswered && userAnswer.toLowerCase() === normalizedCorrect;
+                    const revealAnswer =
+                      Boolean(submitted) ||
+                      (showAnswersAfterSelect && hasAnswered && (q.type !== 'fill' || Boolean(committedFillIds[q.id])));
+
+                    return (
+                      <div key={q.id} className="space-y-2 border-b border-[#E2E8F0] pb-4 last:border-b-0 dark:border-[#21262D]">
+                        <div className="text-sm font-medium text-[#0F172A] dark:text-[#F8FAFC]">
+                          {shuffledQuestionIds ? (
+                            <>
+                              {displayPos + 1}. {q.prompt}{' '}
+                              <span className="text-[11px] font-normal text-[#64748B] dark:text-[#8B949E] tabular-nums">
+                                (gốc #{idx + 1})
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              {idx + 1}. {q.prompt}
+                            </>
+                          )}
+                        </div>
                       {q.type === 'fill' ? (
                         <div className="space-y-1">
                           <Input
@@ -805,28 +1003,119 @@ export function ReadingView() {
                   );
                 })}
 
-                {!submitted ? (
-                  <Button variant="primary" className="w-full" onClick={() => void handleSubmitQuiz()}>
-                    Nộp bài &amp; Chấm điểm
-                  </Button>
-                ) : (
-                  <div className="rounded-lg bg-[#F8FAFC] p-4 text-center dark:bg-[#0D1117]">
-                    <div className="font-display text-2xl font-bold tabular-nums text-[#1D4ED8] dark:text-[#60A5FA]">
-                      {submitted.score}/{submitted.total} ({submitted.percentage}%)
+                  {!submitted ? (
+                    <div className="space-y-2">
+                      {!retrySet && wrongIds.length > 0 && unansweredIds.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              void startRetryQuestions(active, answers, wrongAndUnansweredIds, wrongIds, unansweredIds.length)
+                            }
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Sai + chưa làm ({wrongAndUnansweredIds.length})
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void startRetryQuestions(active, answers, wrongIds, wrongIds, 0)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Chỉ câu sai ({wrongIds.length})
+                          </Button>
+                        </div>
+                      )}
+                      {!retrySet && wrongIds.length > 0 && unansweredIds.length === 0 && (
+                        <Button
+                          variant="outline"
+                          className="w-full"
+                          onClick={() => void startRetryQuestions(active, answers, wrongIds, wrongIds, 0)}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Làm lại câu sai ({wrongIds.length})
+                        </Button>
+                      )}
+                      {!retrySet && wrongIds.length === 0 && unansweredIds.length > 0 && answeredCount > 0 && (
+                        <Button
+                          variant="outline"
+                          className="w-full"
+                          onClick={() =>
+                            void startRetryQuestions(active, answers, unansweredIds, [], unansweredIds.length)
+                          }
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Chỉ hiện câu chưa làm ({unansweredIds.length})
+                        </Button>
+                      )}
+                      <Button variant="primary" className="w-full" onClick={() => void handleSubmitQuiz()}>
+                        {retrySet ? 'Nộp & Chấm lại toàn bài' : 'Nộp bài & Chấm điểm'}
+                      </Button>
                     </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="mt-3"
-                      onClick={() => setConfirmResetTarget(active)}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Làm lại (Reset tiến trình)
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
+                  ) : (
+                    <div className="rounded-lg bg-[#F8FAFC] p-4 text-center dark:bg-[#0D1117]">
+                      <div className="font-display text-2xl font-bold tabular-nums text-[#1D4ED8] dark:text-[#60A5FA]">
+                        {submitted.score}/{submitted.total} ({submitted.percentage}%)
+                      </div>
+                      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                        {wrongIds.length > 0 && unansweredIds.length > 0 && (
+                          <>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() =>
+                                void startRetryQuestions(active, answers, wrongAndUnansweredIds, wrongIds, unansweredIds.length)
+                              }
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Làm lại sai + chưa làm ({wrongAndUnansweredIds.length})
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void startRetryQuestions(active, answers, wrongIds, wrongIds, 0)}
+                            >
+                              Chỉ câu sai ({wrongIds.length})
+                            </Button>
+                          </>
+                        )}
+                        {wrongIds.length > 0 && unansweredIds.length === 0 && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => void startRetryQuestions(active, answers, wrongIds, wrongIds, 0)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Làm lại câu sai ({wrongIds.length})
+                          </Button>
+                        )}
+                        {wrongIds.length === 0 && unansweredIds.length > 0 && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() =>
+                              void startRetryQuestions(active, answers, unansweredIds, [], unansweredIds.length)
+                            }
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Làm câu chưa làm ({unansweredIds.length})
+                          </Button>
+                        )}
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setConfirmResetTarget(active)}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Làm lại từ đầu
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </aside>
         </div>
 
@@ -948,14 +1237,48 @@ export function ReadingView() {
                 </p>
 
                 {p.questions.length > 0 && prog && (
-                  <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#21262D]">
-                    <div
-                      className={cn(
-                        'h-full transition-all',
-                        completed ? 'bg-[#16A34A] dark:bg-[#4ADE80]' : 'bg-[#1D4ED8] dark:bg-[#60A5FA]'
-                      )}
-                      style={{ width: `${completed ? 100 : pct}%` }}
-                    />
+                  <div className="mt-4 space-y-2.5">
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#21262D]">
+                      <div
+                        className={cn(
+                          'h-full transition-all',
+                          completed ? 'bg-[#16A34A] dark:bg-[#4ADE80]' : 'bg-[#1D4ED8] dark:bg-[#60A5FA]'
+                        )}
+                        style={{ width: `${completed ? 100 : pct}%` }}
+                      />
+                    </div>
+                    {completed && prog.lastResult && prog.lastResult.score < prog.lastResult.total && (() => {
+                      const savedAns = prog.answers || {};
+                      let wCount = 0;
+                      let uCount = 0;
+                      for (const q of p.questions) {
+                        const given = (savedAns[q.id] || '').trim();
+                        if (!given) uCount++;
+                        else if (given.toLowerCase() !== q.answer.trim().toLowerCase()) wCount++;
+                      }
+                      const totalLeft = wCount + uCount;
+                      const label =
+                        wCount > 0 && uCount > 0
+                          ? `Làm lại ${totalLeft} câu (${wCount} sai + ${uCount} chưa làm)`
+                          : wCount > 0
+                            ? `Làm lại ${wCount} câu sai`
+                            : `Làm ${uCount} câu chưa làm`;
+                      return (
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openRetryFromList(p);
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#1D4ED8] hover:underline dark:text-[#60A5FA] cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            {label}
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
