@@ -5,7 +5,12 @@ import {
   BookText,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   Loader2,
+  PanelLeft,
+  PanelRight,
+  PanelTop,
   Plus,
   RotateCcw,
   Save,
@@ -33,6 +38,29 @@ function formatTimeOfDay(iso: string): string {
   return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+const SHOW_ANSWERS_STORAGE_KEY = 'reading_show_answers_immediately';
+const READING_LAYOUT_STORAGE_KEY = 'reading_passage_layout';
+
+type ReadingLayout = 'left' | 'right' | 'top';
+
+function readInitialShowAnswers(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_ANSWERS_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function readInitialReadingLayout(): ReadingLayout {
+  try {
+    const saved = window.localStorage.getItem(READING_LAYOUT_STORAGE_KEY);
+    if (saved === 'left' || saved === 'right' || saved === 'top') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'left';
+}
+
 export function ReadingView() {
   const [passages, setPassages] = useState<ReadingPassage[]>([]);
   const [results, setResults] = useState<ReadingResult[]>([]);
@@ -47,9 +75,27 @@ export function ReadingView() {
   const [savingProgress, setSavingProgress] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [confirmResetTarget, setConfirmResetTarget] = useState<ReadingPassage | null>(null);
+  const [showAnswersAfterSelect, setShowAnswersAfterSelect] = useState<boolean>(readInitialShowAnswers);
+  const [passageLayout, setPassageLayout] = useState<ReadingLayout>(readInitialReadingLayout);
+  const [committedFillIds, setCommittedFillIds] = useState<Record<string, boolean>>({});
 
   const baseElapsedRef = useRef<number>(0);
   const dirtyRef = useRef<boolean>(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const lastPeriodicSaveRef = useRef<number>(0);
+  const latestRef = useRef<{
+    active: ReadingPassage | null;
+    answers: Record<string, string>;
+    submitted: ReadingResult | null;
+    startedAt: number;
+    hasExistingProgress: boolean;
+  }>({
+    active: null,
+    answers: {},
+    submitted: null,
+    startedAt: Date.now(),
+    hasExistingProgress: false,
+  });
 
   const [newOpen, setNewOpen] = useState(false);
   const [importQuizOpen, setImportQuizOpen] = useState(false);
@@ -87,20 +133,34 @@ export function ReadingView() {
       const saved = map[passage.id];
       setActive(passage);
       if (saved) {
-        setAnswers(saved.answers || {});
+        const savedAnswers = saved.answers || {};
+        setAnswers(savedAnswers);
         setSubmitted(saved.completed && saved.lastResult ? saved.lastResult : null);
+        const committed: Record<string, boolean> = {};
+        for (const q of passage.questions) {
+          if (q.type === 'fill' && (savedAnswers[q.id] || '').trim().length > 0) {
+            committed[q.id] = true;
+          }
+        }
+        setCommittedFillIds(committed);
         baseElapsedRef.current = saved.elapsedSeconds || 0;
         setElapsedSeconds(saved.elapsedSeconds || 0);
         setLastSavedAt(saved.updatedAt || null);
       } else {
         setAnswers({});
         setSubmitted(null);
+        setCommittedFillIds({});
         baseElapsedRef.current = 0;
         setElapsedSeconds(0);
         setLastSavedAt(null);
       }
       setStartedAt(Date.now());
       dirtyRef.current = false;
+      lastPeriodicSaveRef.current = saved?.elapsedSeconds || 0;
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
     },
     [progressMap]
   );
@@ -123,9 +183,78 @@ export function ReadingView() {
     return () => window.clearInterval(timer);
   }, [active, submitted, startedAt]);
 
+  const clearPendingAutoSave = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }, []);
+
+  const toggleShowAnswersAfterSelect = () => {
+    setShowAnswersAfterSelect((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SHOW_ANSWERS_STORAGE_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  // Keep latest mutable snapshot for unmount / pagehide flush
+  useEffect(() => {
+    latestRef.current = {
+      active,
+      answers,
+      submitted,
+      startedAt,
+      hasExistingProgress: Boolean(active && progressMap[active.id]),
+    };
+  }, [active, answers, submitted, startedAt, progressMap]);
+
+  const flushProgressKeepalive = useCallback(() => {
+    const snap = latestRef.current;
+    if (!snap.active || snap.submitted || snap.active.questions.length === 0) return;
+    const hasAnswered = snap.active.questions.some((q) => (snap.answers[q.id] || '').trim().length > 0);
+    if (!dirtyRef.current && !hasAnswered && !snap.hasExistingProgress) return;
+    const totalElapsed = baseElapsedRef.current + Math.round((Date.now() - snap.startedAt) / 1000);
+    dirtyRef.current = false;
+    void fetch(`/api/reading/progress/${encodeURIComponent(snap.active.id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        answers: snap.answers,
+        totalQuestions: snap.active.questions.length,
+        elapsedSeconds: totalElapsed,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  }, []);
+
+  // Flush unsaved progress when closing window/tab or switching away from Reading view
+  useEffect(() => {
+    const onPageHide = () => {
+      clearPendingAutoSave();
+      flushProgressKeepalive();
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      clearPendingAutoSave();
+      if (dirtyRef.current) {
+        flushProgressKeepalive();
+      }
+    };
+  }, [clearPendingAutoSave, flushProgressKeepalive]);
+
   const persistProgress = useCallback(
     async (passage: ReadingPassage, nextAnswers: Record<string, string>, showToast = false) => {
+      clearPendingAutoSave();
       const totalElapsed = baseElapsedRef.current + Math.round((Date.now() - startedAt) / 1000);
+      lastPeriodicSaveRef.current = totalElapsed;
       setSavingProgress(true);
       try {
         const saved = await api.saveReadingProgress(passage.id, {
@@ -133,9 +262,12 @@ export function ReadingView() {
           totalQuestions: passage.questions.length,
           elapsedSeconds: totalElapsed,
         });
-        setProgressMap((prev) => ({ ...prev, [passage.id]: saved }));
-        setLastSavedAt(saved.updatedAt);
-        dirtyRef.current = false;
+        // Ignore late response if user already switched passage or submitted
+        if (latestRef.current.active?.id === passage.id && !latestRef.current.submitted) {
+          setProgressMap((prev) => ({ ...prev, [passage.id]: saved }));
+          setLastSavedAt(saved.updatedAt);
+          dirtyRef.current = false;
+        }
         if (showToast) {
           pushToast(`Đã lưu tiến trình (${saved.answeredCount}/${saved.totalQuestions} câu).`, 'success');
         }
@@ -147,21 +279,45 @@ export function ReadingView() {
         setSavingProgress(false);
       }
     },
-    [startedAt, pushToast]
+    [clearPendingAutoSave, startedAt, pushToast]
   );
 
-  // Debounced auto-save whenever user updates an answer
+  // Fast debounced auto-save whenever user updates an answer
   useEffect(() => {
     if (!active || submitted || active.questions.length === 0 || !dirtyRef.current) return;
-    const timer = window.setTimeout(() => {
+    clearPendingAutoSave();
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
       void persistProgress(active, answers, false);
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [active, submitted, answers, persistProgress]);
+    }, 250);
+    return () => clearPendingAutoSave();
+  }, [active, submitted, answers, persistProgress, clearPendingAutoSave]);
 
-  const updateAnswer = (questionId: string, value: string) => {
+  // Periodic background save every 15s so elapsed time is saved automatically once work has started
+  useEffect(() => {
+    if (!active || submitted || active.questions.length === 0) return;
+    const hasAnswered = active.questions.some((q) => (answers[q.id] || '').trim().length > 0);
+    if (!hasAnswered && !progressMap[active.id]) return;
+    if (elapsedSeconds - lastPeriodicSaveRef.current < 15) return;
+    void persistProgress(active, answers, false);
+  }, [active, submitted, answers, elapsedSeconds, progressMap, persistProgress]);
+
+  const updateAnswer = (questionId: string, value: string, isFill = false) => {
     dirtyRef.current = true;
     setAnswers((prev) => ({ ...prev, [questionId]: value }));
+    if (isFill && value.trim().length === 0) {
+      setCommittedFillIds((prev) => {
+        if (!prev[questionId]) return prev;
+        const next = { ...prev };
+        delete next[questionId];
+        return next;
+      });
+    }
+  };
+
+  const commitFillAnswer = (questionId: string) => {
+    if ((answers[questionId] || '').trim().length === 0) return;
+    setCommittedFillIds((prev) => (prev[questionId] ? prev : { ...prev, [questionId]: true }));
   };
 
   const answeredCount = useMemo(() => {
@@ -170,6 +326,7 @@ export function ReadingView() {
   }, [active, answers]);
 
   const handleBackToList = async () => {
+    clearPendingAutoSave();
     if (active && !submitted && active.questions.length > 0 && dirtyRef.current) {
       await persistProgress(active, answers, false);
     }
@@ -196,6 +353,10 @@ export function ReadingView() {
 
   const handleDelete = async (id: string) => {
     try {
+      if (active?.id === id) {
+        clearPendingAutoSave();
+        dirtyRef.current = false;
+      }
       await api.deletePassage(id);
       setPassages((prev) => prev.filter((p) => p.id !== id));
       setProgressMap((prev) => {
@@ -212,6 +373,7 @@ export function ReadingView() {
 
   const handleSubmitQuiz = async () => {
     if (!active || active.questions.length === 0) return;
+    clearPendingAutoSave();
     let score = 0;
     for (const q of active.questions) {
       const given = (answers[q.id] || '').trim().toLowerCase();
@@ -257,6 +419,7 @@ export function ReadingView() {
   const handleConfirmReset = async () => {
     if (!confirmResetTarget) return;
     const targetId = confirmResetTarget.id;
+    clearPendingAutoSave();
     try {
       await api.resetReadingProgress(targetId);
       setProgressMap((prev) => {
@@ -267,7 +430,9 @@ export function ReadingView() {
       if (active?.id === targetId) {
         setAnswers({});
         setSubmitted(null);
+        setCommittedFillIds({});
         baseElapsedRef.current = 0;
+        lastPeriodicSaveRef.current = 0;
         setElapsedSeconds(0);
         setStartedAt(Date.now());
         setLastSavedAt(null);
@@ -286,6 +451,116 @@ export function ReadingView() {
     if (sel && sel.split(/\s+/).length <= 3) {
       openDictLookup(sel, 'Reading', true);
     }
+  };
+
+  const changePassageLayout = (next: ReadingLayout) => {
+    setPassageLayout(next);
+    try {
+      window.localStorage.setItem(READING_LAYOUT_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const renderAnswerModeToggle = (compact = false) => {
+    const layoutOptions: Array<{ value: ReadingLayout; label: string; title: string; icon: React.ReactNode }> = [
+      { value: 'left', label: 'Trái', title: 'Bài đọc bên trái, câu hỏi bên phải', icon: <PanelLeft className="h-3.5 w-3.5" /> },
+      { value: 'right', label: 'Phải', title: 'Bài đọc bên phải, câu hỏi bên trái', icon: <PanelRight className="h-3.5 w-3.5" /> },
+      { value: 'top', label: 'Trên', title: 'Bài đọc ở trên, câu hỏi ở dưới', icon: <PanelTop className="h-3.5 w-3.5" /> },
+    ];
+
+    return (
+      <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] dark:border-[#262D38] dark:bg-[#0D1117]">
+        <div
+          className={cn(
+            'flex items-center justify-between gap-3',
+            compact ? 'px-3 py-2' : 'px-4 py-2.5'
+          )}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {showAnswersAfterSelect ? (
+              <Eye className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8] dark:text-[#60A5FA]" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5 shrink-0 text-[#64748B] dark:text-[#8B949E]" />
+            )}
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-[#0F172A] dark:text-[#F8FAFC]">
+                Hiện đáp án sau khi chọn
+              </div>
+              <div className="text-[11px] text-[#64748B] dark:text-[#8B949E]">
+                {compact
+                  ? 'Áp dụng chung: chọn câu nào hiện đúng/sai câu đó ngay'
+                  : 'Cài đặt chung trước khi làm bài: chọn đáp án câu nào sẽ hiện đúng/sai và giải thích câu đó ngay'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showAnswersAfterSelect}
+            aria-label="Hiện đáp án sau khi chọn"
+            onClick={toggleShowAnswersAfterSelect}
+            className={cn(
+              'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer',
+              showAnswersAfterSelect ? 'bg-[#1D4ED8] dark:bg-[#3B82F6]' : 'bg-[#CBD5E1] dark:bg-[#30363D]'
+            )}
+          >
+            <span
+              className={cn(
+                'inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform',
+                showAnswersAfterSelect ? 'translate-x-5' : 'translate-x-0.5'
+              )}
+            />
+          </button>
+        </div>
+
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-2.5 border-t border-[#E2E8F0] dark:border-[#21262D]',
+            compact ? 'px-3 py-2' : 'px-4 py-2.5'
+          )}
+        >
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-[#0F172A] dark:text-[#F8FAFC]">
+              Vị trí phần bài đọc
+            </div>
+            {!compact && (
+              <div className="text-[11px] text-[#64748B] dark:text-[#8B949E]">
+                Chọn hiển thị bài đọc ở trên, bên trái hoặc bên phải phần câu hỏi
+              </div>
+            )}
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Vị trí phần bài đọc"
+            className="inline-flex items-center rounded-lg border border-[#E2E8F0] bg-white p-0.5 dark:border-[#30363D] dark:bg-[#161B22]"
+          >
+            {layoutOptions.map((opt) => {
+              const selected = passageLayout === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  title={opt.title}
+                  onClick={() => changePassageLayout(opt.value)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                    selected
+                      ? 'bg-[#EFF6FF] text-[#1D4ED8] dark:bg-[#1D4ED8]/20 dark:text-[#93C5FD]'
+                      : 'text-[#64748B] hover:text-[#0F172A] dark:text-[#8B949E] dark:hover:text-[#F8FAFC]'
+                  )}
+                >
+                  {opt.icon}
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
   };
 
   if (loading) {
@@ -340,9 +615,20 @@ export function ReadingView() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div
+          className={cn(
+            'grid grid-cols-1 gap-6 items-start',
+            passageLayout !== 'top' && 'lg:grid-cols-12'
+          )}
+        >
           {/* Passage */}
-          <article className="lg:col-span-7 rounded-xl border border-[#E2E8F0] bg-white p-7 dark:border-[#262D38] dark:bg-[#161B22]">
+          <article
+            className={cn(
+              'rounded-xl border border-[#E2E8F0] bg-white p-7 dark:border-[#262D38] dark:bg-[#161B22]',
+              passageLayout === 'left' && 'lg:col-span-7 lg:order-1',
+              passageLayout === 'right' && 'lg:col-span-7 lg:order-2'
+            )}
+          >
             <div className="text-xs text-[#64748B] dark:text-[#8B949E]">
               {active.level} · {active.topic} · {active.wordCount} từ · ~{active.estimatedMinutes} phút đọc
             </div>
@@ -360,7 +646,13 @@ export function ReadingView() {
           </article>
 
           {/* Comprehension Exercise */}
-          <aside className="lg:col-span-5 rounded-xl border border-[#E2E8F0] bg-white p-6 space-y-5 dark:border-[#262D38] dark:bg-[#161B22]">
+          <aside
+            className={cn(
+              'rounded-xl border border-[#E2E8F0] bg-white p-6 space-y-5 dark:border-[#262D38] dark:bg-[#161B22]',
+              passageLayout === 'left' && 'lg:col-span-5 lg:order-2',
+              passageLayout === 'right' && 'lg:col-span-5 lg:order-1'
+            )}
+          >
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-display text-base font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
@@ -375,28 +667,32 @@ export function ReadingView() {
               </div>
 
               {active.questions.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] dark:text-[#8B949E] tabular-nums">
-                    <span>
-                      Đã trả lời <strong>{answeredCount}</strong>/{active.questions.length} câu ({pctDone}%)
-                    </span>
-                    <span>
-                      {savingProgress
-                        ? 'Đang lưu...'
-                        : lastSavedAt
-                          ? `Đã lưu lúc ${formatTimeOfDay(lastSavedAt)}`
-                          : 'Tự động lưu khi làm bài'}
-                    </span>
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] dark:text-[#8B949E] tabular-nums">
+                      <span>
+                        Đã trả lời <strong>{answeredCount}</strong>/{active.questions.length} câu ({pctDone}%)
+                      </span>
+                      <span>
+                        {savingProgress
+                          ? 'Đang tự động lưu...'
+                          : lastSavedAt
+                            ? `Tự động lưu · ${formatTimeOfDay(lastSavedAt)}`
+                            : 'Tự động lưu đã bật'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#21262D]">
+                      <div
+                        className={cn(
+                          'h-full transition-all duration-200',
+                          submitted ? 'bg-[#16A34A] dark:bg-[#4ADE80]' : 'bg-[#1D4ED8] dark:bg-[#60A5FA]'
+                        )}
+                        style={{ width: `${pctDone}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#21262D]">
-                    <div
-                      className={cn(
-                        'h-full transition-all duration-200',
-                        submitted ? 'bg-[#16A34A] dark:bg-[#4ADE80]' : 'bg-[#1D4ED8] dark:bg-[#60A5FA]'
-                      )}
-                      style={{ width: `${pctDone}%` }}
-                    />
-                  </div>
+
+                  {renderAnswerModeToggle(true)}
                 </div>
               )}
             </div>
@@ -408,47 +704,82 @@ export function ReadingView() {
             ) : (
               <div className="space-y-5">
                 {active.questions.map((q, idx) => {
-                  const isCorrect =
-                    submitted &&
-                    (answers[q.id] || '').trim().toLowerCase() === q.answer.trim().toLowerCase();
+                  const userAnswer = (answers[q.id] || '').trim();
+                  const hasAnswered = userAnswer.length > 0;
+                  const normalizedCorrect = q.answer.trim().toLowerCase();
+                  const isCorrect = hasAnswered && userAnswer.toLowerCase() === normalizedCorrect;
+                  const revealAnswer =
+                    Boolean(submitted) ||
+                    (showAnswersAfterSelect && hasAnswered && (q.type !== 'fill' || Boolean(committedFillIds[q.id])));
+
                   return (
                     <div key={q.id} className="space-y-2 border-b border-[#E2E8F0] pb-4 last:border-b-0 dark:border-[#21262D]">
                       <div className="text-sm font-medium text-[#0F172A] dark:text-[#F8FAFC]">
                         {idx + 1}. {q.prompt}
                       </div>
                       {q.type === 'fill' ? (
-                        <Input
-                          value={answers[q.id] || ''}
-                          disabled={Boolean(submitted)}
-                          onChange={(e) => updateAnswer(q.id, e.target.value)}
-                          placeholder="Nhập từ còn thiếu..."
-                        />
+                        <div className="space-y-1">
+                          <Input
+                            value={answers[q.id] || ''}
+                            disabled={Boolean(submitted)}
+                            onChange={(e) => updateAnswer(q.id, e.target.value, true)}
+                            onBlur={() => commitFillAnswer(q.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitFillAnswer(q.id);
+                              }
+                            }}
+                            placeholder="Nhập từ còn thiếu..."
+                          />
+                          {showAnswersAfterSelect && !submitted && hasAnswered && !committedFillIds[q.id] && (
+                            <p className="text-[11px] text-[#64748B] dark:text-[#8B949E]">
+                              Nhấn Enter hoặc rời ô nhập để xem đáp án.
+                            </p>
+                          )}
+                        </div>
                       ) : (
                         <div className="space-y-1.5">
-                          {(q.options || []).map((opt) => (
-                            <label
-                              key={opt}
-                              className={cn(
-                                'flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors',
-                                answers[q.id] === opt
-                                  ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-[#60A5FA] dark:bg-[#1D4ED8]/15 dark:text-[#93C5FD]'
-                                  : 'border-[#E2E8F0] text-[#334155] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:text-[#C9D1D9] dark:hover:bg-[#1C2128]'
-                              )}
-                            >
-                              <input
-                                type="radio"
-                                name={q.id}
-                                disabled={Boolean(submitted)}
-                                checked={answers[q.id] === opt}
-                                onChange={() => updateAnswer(q.id, opt)}
-                                className="accent-[#1D4ED8]"
-                              />
-                              <span>{opt}</span>
-                            </label>
-                          ))}
+                          {(q.options || []).map((opt) => {
+                            const isSelected = answers[q.id] === opt;
+                            const isOptionCorrect = opt.trim().toLowerCase() === normalizedCorrect;
+                            const showAsCorrect = revealAnswer && isOptionCorrect;
+                            const showAsWrong = revealAnswer && isSelected && !isOptionCorrect;
+
+                            return (
+                              <label
+                                key={opt}
+                                className={cn(
+                                  'flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors',
+                                  submitted ? 'cursor-default' : 'cursor-pointer',
+                                  showAsCorrect
+                                    ? 'border-[#16A34A] bg-[#F0FDF4] text-[#15803D] dark:border-[#4ADE80]/70 dark:bg-[#14532D]/30 dark:text-[#4ADE80]'
+                                    : showAsWrong
+                                      ? 'border-[#DC2626] bg-[#FEF2F2] text-[#DC2626] dark:border-[#F87171]/70 dark:bg-[#450A0A]/30 dark:text-[#F87171]'
+                                      : isSelected
+                                        ? 'border-[#1D4ED8] bg-[#EFF6FF] text-[#1D4ED8] dark:border-[#60A5FA] dark:bg-[#1D4ED8]/15 dark:text-[#93C5FD]'
+                                        : 'border-[#E2E8F0] text-[#334155] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:text-[#C9D1D9] dark:hover:bg-[#1C2128]'
+                                )}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="radio"
+                                    name={q.id}
+                                    disabled={Boolean(submitted)}
+                                    checked={isSelected}
+                                    onChange={() => updateAnswer(q.id, opt)}
+                                    className="accent-[#1D4ED8]"
+                                  />
+                                  <span>{opt}</span>
+                                </span>
+                                {showAsCorrect && <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                                {showAsWrong && <XCircle className="h-3.5 w-3.5 shrink-0" />}
+                              </label>
+                            );
+                          })}
                         </div>
                       )}
-                      {submitted && (
+                      {revealAnswer && (
                         <div
                           className={cn(
                             'mt-2 flex items-start gap-2 text-xs',
@@ -530,6 +861,8 @@ export function ReadingView() {
           </Button>
         </div>
       </div>
+
+      {renderAnswerModeToggle(false)}
 
       {passages.length === 0 ? (
         <EmptyState
