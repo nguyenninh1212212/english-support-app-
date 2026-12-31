@@ -6,6 +6,7 @@ import {
   ListOrdered,
   RotateCcw,
   Shuffle,
+  SkipForward,
   Volume2,
   X,
 } from 'lucide-react';
@@ -14,7 +15,6 @@ import {
   buildMeaningQuizItems,
   evaluateMeaningAnswer,
   normalizeMeaningText,
-  type MeaningQuizScope,
 } from '../../lib/meaning-quiz';
 import { cn, getMediaUrl, shuffleArray, speakEnglishWord } from '../../lib/utils';
 import { useStudioStore } from '../../store/useStudioStore';
@@ -44,7 +44,6 @@ export function MeaningRewriteRunner({
 }) {
   const pushToast = useStudioStore((s) => s.pushToast);
 
-  const [scope, setScope] = useState<MeaningQuizScope>('both');
   const [isShuffled, setIsShuffled] = useState(false);
   const [shuffledOrder, setShuffledOrder] = useState<string[] | null>(null);
   const [retryOnlyIds, setRetryOnlyIds] = useState<string[] | null>(null);
@@ -59,12 +58,7 @@ export function MeaningRewriteRunner({
   const [showHint, setShowHint] = useState(false);
   const [finished, setFinished] = useState(false);
 
-  const baseItems = useMemo(() => buildMeaningQuizItems(cards, scope), [cards, scope]);
-
-  const sentenceCount = useMemo(
-    () => cards.filter((c) => Boolean(c.example?.trim() && c.exampleTranslation?.trim())).length,
-    [cards]
-  );
+  const baseItems = useMemo(() => buildMeaningQuizItems(cards, 'word'), [cards]);
 
   const filteredItems = useMemo(() => {
     if (!retryOnlyIds) return baseItems;
@@ -94,21 +88,8 @@ export function MeaningRewriteRunner({
     setShowHint(false);
   };
 
-  const handleChangeScope = (nextScope: MeaningQuizScope) => {
-    setScope(nextScope);
-    setIsShuffled(false);
-    setShuffledOrder(null);
-    setRetryOnlyIds(null);
-    setWrongItemIds([]);
-    setGradedMap({});
-    setMatchedByGroup({});
-    setIndex(0);
-    setFinished(false);
-    resetQuestionInputs();
-  };
-
   const triggerShuffle = () => {
-    const ids = baseItems.map((it) => it.itemId);
+    const ids = filteredItems.map((it) => it.itemId);
     const nextOrder = shuffleArray(ids);
     if (ids.length > 1 && nextOrder.every((id, i) => id === ids[i])) {
       [nextOrder[0], nextOrder[1]] = [nextOrder[1], nextOrder[0]];
@@ -118,7 +99,7 @@ export function MeaningRewriteRunner({
     setIndex(0);
     setFinished(false);
     resetQuestionInputs();
-    pushToast(`Đã đảo ngẫu nhiên ${filteredItems.length} câu hỏi nghĩa.`, 'info');
+    pushToast(`Đã đảo ngẫu nhiên ${filteredItems.length} câu nghĩa từ vựng.`, 'info');
   };
 
   const resetOrder = () => {
@@ -144,7 +125,7 @@ export function MeaningRewriteRunner({
     setIndex(0);
     setFinished(false);
     resetQuestionInputs();
-    pushToast(`Đang làm lại ${wrongItemIds.length} câu sai.`, 'info');
+    pushToast(`Đang viết lại ${wrongItemIds.length} từ sai.`, 'info');
   };
 
   const recordOutcome = async (cardId: string, passed: boolean) => {
@@ -195,9 +176,24 @@ export function MeaningRewriteRunner({
     void recordOutcome(currentItem.cardId, passed);
   };
 
+  const handleSkipUnknown = () => {
+    if (!currentItem) return;
+    const matched = matchedByGroup[`${currentItem.cardId}::${currentItem.kind}`] || [];
+    const remaining = currentItem.siblingMeanings.filter(
+      (m) => !matched.some((used) => normalizeMeaningText(used) === normalizeMeaningText(m))
+    );
+    const expectedList = remaining.length > 0 ? remaining : currentItem.siblingMeanings;
+
+    setGradedMap((prev) => ({ ...prev, [currentItem.itemId]: 'wrong' }));
+    setWrongItemIds((prev) => (prev.includes(currentItem.itemId) ? prev : [...prev, currentItem.itemId]));
+    void recordOutcome(currentItem.cardId, false);
+    pushToast(`Đã bỏ qua "${currentItem.promptText}" · Nghĩa đúng: ${expectedList.join(' · ')}`, 'info');
+    goNext();
+  };
+
   const playPromptAudio = () => {
     if (!currentItem) return;
-    if (currentItem.kind === 'word' && currentItem.card.audioRelativePath) {
+    if (currentItem.card.audioRelativePath) {
       const audio = new Audio(getMediaUrl('flashcards', currentItem.card.audioRelativePath));
       audio.play().catch(() => speakEnglishWord(currentItem.promptText));
       return;
@@ -258,7 +254,7 @@ export function MeaningRewriteRunner({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#FFFBEB] px-2.5 text-xs font-medium text-[#92400E] hover:bg-[#FEF3C7] dark:border-[#F59E0B]/40 dark:bg-[#451A03]/40 dark:text-[#FCD34D] cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Làm lại câu sai ({wrongItemIds.length})
+              Viết lại từ sai ({wrongItemIds.length})
             </button>
           )}
           <span className="font-medium text-[#0F172A] dark:text-[#F8FAFC]">Viết lại nghĩa</span>
@@ -273,47 +269,18 @@ export function MeaningRewriteRunner({
         </div>
       </div>
 
-      {/* Scope switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="radiogroup"
-          aria-label="Phạm vi viết lại nghĩa"
-          className="inline-flex items-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 dark:border-[#30363D] dark:bg-[#0D1117]"
-        >
-          {(
-            [
-              { value: 'both' as const, label: 'Cả từ & câu' },
-              { value: 'word' as const, label: 'Nghĩa của từ' },
-              { value: 'sentence' as const, label: 'Nghĩa của câu' },
-            ]
-          ).map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              role="radio"
-              aria-checked={scope === opt.value}
-              onClick={() => handleChangeScope(opt.value)}
-              className={cn(
-                'rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
-                scope === opt.value
-                  ? 'bg-white text-[#1D4ED8] shadow-xs dark:bg-[#161B22] dark:text-[#93C5FD]'
-                  : 'text-[#64748B] hover:text-[#0F172A] dark:text-[#8B949E] dark:hover:text-[#F8FAFC]'
-              )}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <span className="text-xs text-[#64748B] dark:text-[#8B949E] tabular-nums">
-          {baseItems.length} câu từ {cards.length} thẻ (tự tách thẻ có nhiều nghĩa)
+      {/* Info row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B] dark:text-[#8B949E]">
+        <span>Chỉ luyện nghĩa của từ vựng (tự tách thẻ có nhiều nghĩa thành các câu nhỏ)</span>
+        <span className="tabular-nums">
+          {baseItems.length} câu từ {cards.length} thẻ
         </span>
       </div>
 
       {retryOnlyIds && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/40 bg-[#FFFBEB] px-3.5 py-2 text-xs text-[#92400E] dark:border-[#F59E0B]/30 dark:bg-[#451A03]/30 dark:text-[#FCD34D]">
           <span className="tabular-nums">
-            Đang làm lại <strong>{quizPool.length}</strong> câu nghĩa sai
+            Đang viết lại <strong>{quizPool.length}</strong> từ sai / đã bỏ qua
           </span>
           <button
             type="button"
@@ -325,7 +292,7 @@ export function MeaningRewriteRunner({
             }}
             className="font-medium underline underline-offset-2 hover:opacity-80 cursor-pointer"
           >
-            Hiện tất cả câu
+            Hiện tất cả từ
           </button>
         </div>
       )}
@@ -340,19 +307,12 @@ export function MeaningRewriteRunner({
         </div>
       )}
 
-      {/* Empty state when no items match scope */}
+      {/* Empty state when no word meanings available */}
       {!currentItem ? (
-        <div className="rounded-xl border border-[#E2E8F0] bg-white p-8 text-center space-y-3 dark:border-[#262D38] dark:bg-[#161B22]">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-8 text-center dark:border-[#262D38] dark:bg-[#161B22]">
           <p className="text-sm text-[#475569] dark:text-[#94A3B8]">
-            {scope === 'sentence' && sentenceCount === 0
-              ? 'Bộ thẻ này chưa có thẻ nào kèm câu ví dụ và bản dịch tiếng Việt.'
-              : 'Chưa có dữ liệu nghĩa để tạo bài viết lại nghĩa.'}
+            Bộ thẻ này chưa có nghĩa từ vựng tiếng Việt để tạo bài viết lại nghĩa.
           </p>
-          {scope === 'sentence' && (
-            <Button variant="outline" size="sm" onClick={() => handleChangeScope('word')}>
-              Chuyển sang Nghĩa của từ
-            </Button>
-          )}
         </div>
       ) : finished ? (
         <div className="mx-auto max-w-xl rounded-xl border border-[#E2E8F0] bg-white p-8 text-center dark:border-[#262D38] dark:bg-[#161B22]">
@@ -374,7 +334,7 @@ export function MeaningRewriteRunner({
             {wrongItemIds.length > 0 && (
               <Button variant="primary" onClick={startRetryWrong}>
                 <RotateCcw className="h-4 w-4" />
-                Làm lại câu sai ({wrongItemIds.length})
+                Viết lại từ sai ({wrongItemIds.length})
               </Button>
             )}
             <Button
@@ -403,9 +363,7 @@ export function MeaningRewriteRunner({
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B] dark:text-[#8B949E]">
               <span>
-                {currentItem.kind === 'sentence'
-                  ? 'Viết lại nghĩa tiếng Việt của câu sau'
-                  : 'Viết lại nghĩa tiếng Việt của từ sau'}
+                Viết lại nghĩa tiếng Việt của từ sau
                 {currentItem.partTotal > 1 && (
                   <strong className="ml-1.5 text-[#1D4ED8] dark:text-[#60A5FA] tabular-nums">
                     (Nghĩa {currentItem.partIndex}/{currentItem.partTotal})
@@ -433,16 +391,11 @@ export function MeaningRewriteRunner({
               </div>
             </div>
 
-            <div
-              className={cn(
-                'font-display font-bold text-[#0F172A] dark:text-[#F8FAFC]',
-                currentItem.kind === 'sentence' ? 'text-xl leading-relaxed' : 'text-3xl tracking-tight'
-              )}
-            >
+            <div className="font-display text-3xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8FAFC]">
               {currentItem.promptText}
             </div>
 
-            {currentItem.kind === 'word' && (currentItem.card.ipa || currentItem.card.partOfSpeech) && (
+            {(currentItem.card.ipa || currentItem.card.partOfSpeech) && (
               <div className="font-mono text-xs text-[#64748B] dark:text-[#8B949E]">
                 {[currentItem.card.ipa, currentItem.card.partOfSpeech].filter(Boolean).join(' · ')}
               </div>
@@ -477,18 +430,22 @@ export function MeaningRewriteRunner({
               onChange={(e) => setTypedInput(e.target.value)}
               disabled={checkState === 'correct' || checkState === 'wrong' || checkState === 'accent-warning'}
               placeholder={
-                currentItem.kind === 'sentence'
-                  ? 'Nhập nghĩa tiếng Việt của câu...'
-                  : currentItem.partTotal > 1
-                    ? 'Nhập 1 nghĩa tiếng Việt của từ...'
-                    : 'Nhập nghĩa tiếng Việt...'
+                currentItem.partTotal > 1
+                  ? 'Nhập 1 nghĩa tiếng Việt của từ...'
+                  : 'Nhập nghĩa tiếng Việt của từ...'
               }
               autoFocus
             />
             {checkState === 'idle' || checkState === 'duplicate' ? (
-              <Button type="submit" variant="primary" disabled={!typedInput.trim()}>
-                Kiểm tra
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="submit" variant="primary" disabled={!typedInput.trim()}>
+                  Kiểm tra
+                </Button>
+                <Button type="button" variant="outline" onClick={handleSkipUnknown}>
+                  <SkipForward className="h-3.5 w-3.5" />
+                  Không biết · Câu tiếp
+                </Button>
+              </div>
             ) : (
               <div className="flex items-center gap-2">
                 {checkState !== 'correct' && (

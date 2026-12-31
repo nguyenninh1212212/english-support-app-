@@ -25,7 +25,7 @@ export const STUDY_MODE_LIST: Array<{ id: StudyMode; label: string; desc: string
   { id: 'match-example', label: 'Nối từ – Ví dụ', desc: 'Ghép từ với câu ví dụ ngữ cảnh' },
   { id: 'type-word', label: 'Viết lại từ', desc: 'Nhìn nghĩa và gõ lại chính xác từ vựng' },
   { id: 'rewrite-sentence', label: 'Viết lại câu', desc: 'Đọc bản dịch và gõ lại câu tiếng Anh' },
-  { id: 'rewrite-meaning', label: 'Viết lại nghĩa', desc: 'Gõ lại nghĩa tiếng Việt, tự tách nhiều nghĩa nhỏ' },
+  { id: 'rewrite-meaning', label: 'Viết lại nghĩa', desc: 'Gõ lại nghĩa tiếng Việt của từ, tự tách nhiều nghĩa nhỏ' },
   { id: 'cloze', label: 'Điền từ còn thiếu', desc: 'Hoàn thành chỗ trống trong câu ví dụ' },
   { id: 'scramble', label: 'Sắp xếp câu', desc: 'Ghép các từ bị xáo trộn thành câu đúng' },
   { id: 'dictation', label: 'Nghe & Viết lại', desc: 'Nghe phát âm và chép chính tả từ vựng' },
