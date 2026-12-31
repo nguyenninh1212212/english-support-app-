@@ -186,6 +186,11 @@ export const api = {
       { method: 'POST', body: fd }
     );
   },
+  removeCardMedia: (deckId: string, cardId: string, kind: 'image' | 'audio' | 'file') =>
+    request<Flashcard>(
+      `/api/flashcards/decks/${encodeURIComponent(deckId)}/cards/${encodeURIComponent(cardId)}/media/${kind}`,
+      { method: 'DELETE' }
+    ),
   reviewCard: (deckId: string, cardId: string, rating: 'again' | 'hard' | 'good' | 'easy') =>
     request<CardProgress>(`/api/flashcards/decks/${encodeURIComponent(deckId)}/review`, {
       method: 'POST',

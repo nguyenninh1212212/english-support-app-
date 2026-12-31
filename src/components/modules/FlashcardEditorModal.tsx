@@ -154,9 +154,12 @@ export function FlashcardEditorModal({
   // Queued attachments for single card
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioPreview, setAudioPreview] = useState<string | null>(null);
+  const [removeAudio, setRemoveAudio] = useState(false);
   const [attachFile, setAttachFile] = useState<File | null>(null);
+  const [removeAttachment, setRemoveAttachment] = useState(false);
 
   // Bulk mode state
   const [bulkRows, setBulkRows] = useState<BulkRowDraft[]>(() => [makeBulkRow(), makeBulkRow(), makeBulkRow()]);
@@ -183,12 +186,15 @@ export function FlashcardEditorModal({
       if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
       return null;
     });
+    setRemoveImage(false);
     setAudioFile(null);
     setAudioPreview((prev) => {
       if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev);
       return null;
     });
+    setRemoveAudio(false);
     setAttachFile(null);
+    setRemoveAttachment(false);
   };
 
   useEffect(() => {
@@ -208,9 +214,12 @@ export function FlashcardEditorModal({
       setNotes(editingCard.notes || '');
       setImageFile(null);
       setImagePreview(editingCard.imageRelativePath ? getMediaUrl('flashcards', editingCard.imageRelativePath) : null);
+      setRemoveImage(false);
       setAudioFile(null);
       setAudioPreview(editingCard.audioRelativePath ? getMediaUrl('flashcards', editingCard.audioRelativePath) : null);
+      setRemoveAudio(false);
       setAttachFile(null);
+      setRemoveAttachment(false);
 
       // Auto-reveal any optional fields that already have content on the card
       setEnabledFields((prev) => ({
@@ -283,6 +292,7 @@ export function FlashcardEditorModal({
       return file ? URL.createObjectURL(file) : null;
     });
     setImageFile(file);
+    setRemoveImage(file === null && Boolean(editingCard?.imageRelativePath));
   };
 
   const setPickedAudio = (file: File | null) => {
@@ -291,6 +301,7 @@ export function FlashcardEditorModal({
       return file ? URL.createObjectURL(file) : null;
     });
     setAudioFile(file);
+    setRemoveAudio(file === null && Boolean(editingCard?.audioRelativePath));
   };
 
   const handlePasteInsideModal = (e: React.ClipboardEvent) => {
@@ -339,16 +350,30 @@ export function FlashcardEditorModal({
         ? updated.cards.find((c) => c.id === editingCard.id)
         : updated.cards.find((c) => !beforeIds.has(c.id)) || updated.cards[updated.cards.length - 1];
 
-      if (targetCard && (imageFile || audioFile || attachFile)) {
+      if (
+        targetCard &&
+        (imageFile ||
+          audioFile ||
+          attachFile ||
+          (removeImage && editingCard?.imageRelativePath) ||
+          (removeAudio && editingCard?.audioRelativePath) ||
+          (removeAttachment && editingCard?.attachmentRelativePath))
+      ) {
         let latestCard = targetCard;
         if (imageFile) {
           latestCard = await api.uploadCardMedia(deckId, targetCard.id, 'image', imageFile);
+        } else if (removeImage && editingCard?.imageRelativePath) {
+          latestCard = await api.removeCardMedia(deckId, targetCard.id, 'image');
         }
         if (audioFile) {
           latestCard = await api.uploadCardMedia(deckId, targetCard.id, 'audio', audioFile);
+        } else if (removeAudio && editingCard?.audioRelativePath) {
+          latestCard = await api.removeCardMedia(deckId, targetCard.id, 'audio');
         }
         if (attachFile) {
           latestCard = await api.uploadCardMedia(deckId, targetCard.id, 'file', attachFile);
+        } else if (removeAttachment && editingCard?.attachmentRelativePath) {
+          latestCard = await api.removeCardMedia(deckId, targetCard.id, 'file');
         }
         updated = {
           ...updated,
@@ -741,7 +766,7 @@ export function FlashcardEditorModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-white px-3 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:bg-[#161B22] dark:text-[#E6EDF3]">
                     <ImagePlus className="h-3.5 w-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
-                    Thêm hình ảnh
+                    {imagePreview ? 'Đổi hình ảnh' : 'Thêm hình ảnh'}
                     <input
                       type="file"
                       accept=".png,.jpg,.jpeg,.webp"
@@ -753,6 +778,17 @@ export function FlashcardEditorModal({
                       }}
                     />
                   </label>
+
+                  {imagePreview && (
+                    <button
+                      type="button"
+                      onClick={() => setPickedImage(null)}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#FECACA] bg-[#FEF2F2] px-2.5 text-xs font-medium text-[#DC2626] hover:bg-[#FEE2E2] dark:border-[#7F1D1D] dark:bg-[#450A0A]/40 dark:text-[#F87171] cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Xóa ảnh
+                    </button>
+                  )}
 
                   <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-[#CBD5E1] bg-white px-3 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:bg-[#161B22] dark:text-[#E6EDF3]">
                     <Volume2 className="h-3.5 w-3.5 text-[#1D4ED8] dark:text-[#60A5FA]" />
@@ -779,7 +815,10 @@ export function FlashcardEditorModal({
                       onChange={(e) => {
                         const f = e.target.files?.[0] || null;
                         e.target.value = '';
-                        if (f) setAttachFile(f);
+                        if (f) {
+                          setAttachFile(f);
+                          setRemoveAttachment(false);
+                        }
                       }}
                     />
                   </label>
@@ -790,7 +829,7 @@ export function FlashcardEditorModal({
                 </div>
 
                 {/* Live Previews */}
-                {(imagePreview || audioPreview || attachFile || editingCard?.attachmentName) && (
+                {(imagePreview || audioPreview || attachFile || (!removeAttachment && editingCard?.attachmentName)) && (
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     {imagePreview && (
                       <div className="relative inline-block rounded-lg border border-[#E2E8F0] overflow-hidden dark:border-[#30363D]">
@@ -800,51 +839,51 @@ export function FlashcardEditorModal({
                           className="h-20 w-24 object-cover"
                           referrerPolicy="no-referrer"
                         />
-                        {imageFile && (
-                          <button
-                            type="button"
-                            onClick={() => setPickedImage(null)}
-                            className="absolute right-1 top-1 rounded-full bg-slate-900/70 p-0.5 text-white hover:bg-[#DC2626] cursor-pointer"
-                            title="Gỡ ảnh"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPickedImage(null)}
+                          className="absolute right-1 top-1 rounded-full bg-slate-900/75 p-0.5 text-white hover:bg-[#DC2626] cursor-pointer"
+                          title="Xóa ảnh khỏi thẻ"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
                       </div>
                     )}
 
                     {audioPreview && (
                       <div className="flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 dark:border-[#30363D] dark:bg-[#0D1117]">
                         <audio controls src={audioPreview} className="h-8 w-44" />
-                        {audioFile && (
-                          <button
-                            type="button"
-                            onClick={() => setPickedAudio(null)}
-                            className="rounded p-1 text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
-                            title="Gỡ audio"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPickedAudio(null)}
+                          className="rounded p-1 text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
+                          title="Xóa audio"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     )}
 
-                    {(attachFile || editingCard?.attachmentName) && (
+                    {(attachFile || (!removeAttachment && editingCard?.attachmentName)) && (
                       <div className="inline-flex items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs text-[#334155] dark:border-[#30363D] dark:bg-[#0D1117] dark:text-[#C9D1D9]">
                         <FileText className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8] dark:text-[#60A5FA]" />
                         <span className="max-w-[200px] truncate">
                           {attachFile?.name || editingCard?.attachmentName}
                         </span>
-                        {attachFile && (
-                          <button
-                            type="button"
-                            onClick={() => setAttachFile(null)}
-                            className="text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
-                            title="Gỡ tệp"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (attachFile) {
+                              setAttachFile(null);
+                            } else {
+                              setRemoveAttachment(true);
+                            }
+                          }}
+                          className="text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
+                          title="Xóa tệp"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -993,21 +1032,43 @@ export function FlashcardEditorModal({
                       />
                     </div>
                     <div className="col-span-2 flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          rowImgTargetRef.current = row.id;
-                          rowImgInputRef.current?.click();
-                        }}
-                        title="Gắn ảnh cho thẻ này"
-                        className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded border border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#1D4ED8] dark:border-[#30363D] dark:bg-[#161B22] cursor-pointer"
-                      >
-                        {row.imagePreview ? (
-                          <img src={row.imagePreview} alt="" className="h-full w-full object-cover" />
-                        ) : (
-                          <ImagePlus className="h-3.5 w-3.5" />
+                      <div className="relative flex h-8 w-8 shrink-0 items-center justify-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            rowImgTargetRef.current = row.id;
+                            rowImgInputRef.current?.click();
+                          }}
+                          title={row.imagePreview ? 'Đổi ảnh cho thẻ này' : 'Gắn ảnh cho thẻ này'}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded border border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#1D4ED8] dark:border-[#30363D] dark:bg-[#161B22] cursor-pointer"
+                        >
+                          {row.imagePreview ? (
+                            <img src={row.imagePreview} alt="" className="h-full w-full object-cover" />
+                          ) : (
+                            <ImagePlus className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        {row.imagePreview && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBulkRows((prev) =>
+                                prev.map((r) => {
+                                  if (r.id !== row.id) return r;
+                                  if (r.imagePreview && r.imagePreview.startsWith('blob:')) {
+                                    URL.revokeObjectURL(r.imagePreview);
+                                  }
+                                  return { ...r, imageFile: null, imagePreview: null };
+                                })
+                              )
+                            }
+                            title="Xóa ảnh"
+                            className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-900/80 text-white hover:bg-[#DC2626] cursor-pointer"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
                         )}
-                      </button>
+                      </div>
                       <button
                         type="button"
                         disabled={bulkRows.length <= 1}

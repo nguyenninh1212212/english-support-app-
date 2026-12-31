@@ -1151,6 +1151,22 @@ export class FileStorageService {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(tempFilePath, dest);
     const rel = `decks/${full.meta.slug}/${subDir}/${fileName}`;
+    const prevRel =
+      kind === 'image'
+        ? card.imageRelativePath
+        : kind === 'audio'
+          ? card.audioRelativePath
+          : card.attachmentRelativePath;
+    if (prevRel && prevRel !== rel) {
+      try {
+        const oldAbs = this.resolveWithin(this.resolveSafe('flashcards'), prevRel);
+        if (fs.existsSync(oldAbs) && fs.statSync(oldAbs).isFile()) {
+          fs.unlinkSync(oldAbs);
+        }
+      } catch {
+        // ignore cleanup error
+      }
+    }
     if (kind === 'image') card.imageRelativePath = rel;
     else if (kind === 'audio') card.audioRelativePath = rel;
     else {
@@ -1158,6 +1174,44 @@ export class FileStorageService {
       card.attachmentName = path.basename(originalName);
     }
     card.updatedAt = new Date().toISOString();
+    await this.writeJson(path.join(dir, 'cards.json'), full.cards);
+    return card;
+  }
+
+  public async removeFlashcardMedia(
+    deckId: string,
+    cardId: string,
+    kind: 'image' | 'audio' | 'file'
+  ): Promise<Flashcard> {
+    const full = this.getFlashcardDeckFull(deckId);
+    const card = full.cards.find((c) => c.id === cardId);
+    if (!card) throw new Error('Không tìm thấy thẻ flashcard.');
+    const prevRel =
+      kind === 'image'
+        ? card.imageRelativePath
+        : kind === 'audio'
+          ? card.audioRelativePath
+          : card.attachmentRelativePath;
+    if (prevRel) {
+      try {
+        const oldAbs = this.resolveWithin(this.resolveSafe('flashcards'), prevRel);
+        if (fs.existsSync(oldAbs) && fs.statSync(oldAbs).isFile()) {
+          fs.unlinkSync(oldAbs);
+        }
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    if (kind === 'image') {
+      delete card.imageRelativePath;
+    } else if (kind === 'audio') {
+      delete card.audioRelativePath;
+    } else {
+      delete card.attachmentRelativePath;
+      delete card.attachmentName;
+    }
+    card.updatedAt = new Date().toISOString();
+    const dir = this.resolveSafe('flashcards', 'decks', full.meta.slug);
     await this.writeJson(path.join(dir, 'cards.json'), full.cards);
     return card;
   }

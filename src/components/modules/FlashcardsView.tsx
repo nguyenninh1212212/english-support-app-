@@ -14,6 +14,7 @@ import {
   Sparkles,
   Trash2,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -156,6 +157,20 @@ export function FlashcardsView() {
     }
   };
 
+  const handleRemoveImage = async (cardId: string) => {
+    if (!activeDeck) return;
+    try {
+      const updatedCard = await api.removeCardMedia(activeDeck.meta.id, cardId, 'image');
+      setActiveDeck({
+        ...activeDeck,
+        cards: activeDeck.cards.map((c) => (c.id === updatedCard.id ? updatedCard : c)),
+      });
+      pushToast('Đã xóa hình ảnh khỏi thẻ.', 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Không xóa được hình ảnh', 'error');
+    }
+  };
+
   const handleProgressUpdated = (cardId: string, prog: CardProgress) => {
     if (!activeDeck) return;
     setActiveDeck({
@@ -278,14 +293,22 @@ export function FlashcardsView() {
           type="file"
           accept=".png,.jpg,.jpeg,.webp"
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && void handleAttachMedia('image', e.target.files[0])}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void handleAttachMedia('image', file);
+          }}
         />
         <input
           ref={audioInputRef}
           type="file"
           accept=".mp3,.wav,.m4a,.ogg"
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && void handleAttachMedia('audio', e.target.files[0])}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) void handleAttachMedia('audio', file);
+          }}
         />
 
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -510,12 +533,22 @@ export function FlashcardsView() {
                         <td className="px-4 py-3 align-top">
                           <div className="flex items-center gap-2">
                             {card.imageRelativePath && (
-                              <img
-                                src={getMediaUrl('flashcards', card.imageRelativePath)}
-                                alt={card.word}
-                                className="h-9 w-9 shrink-0 rounded object-cover"
-                                referrerPolicy="no-referrer"
-                              />
+                              <div className="relative group/thumb shrink-0">
+                                <img
+                                  src={getMediaUrl('flashcards', card.imageRelativePath)}
+                                  alt={card.word}
+                                  className="h-9 w-9 rounded object-cover"
+                                  referrerPolicy="no-referrer"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRemoveImage(card.id)}
+                                  title="Xóa ảnh khỏi thẻ"
+                                  className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-slate-900/80 text-white opacity-0 transition-opacity hover:bg-[#DC2626] group-hover/thumb:opacity-100 focus:opacity-100 cursor-pointer"
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
+                              </div>
                             )}
                             <div>
                               <div className="font-semibold text-[#0F172A] dark:text-[#F8FAFC]">{card.word}</div>
@@ -584,7 +617,7 @@ export function FlashcardsView() {
                                 setMediaTargetCardId(card.id);
                                 imgInputRef.current?.click();
                               }}
-                              title="Gắn hình ảnh"
+                              title={card.imageRelativePath ? 'Đổi / bổ sung hình ảnh' : 'Bổ sung hình ảnh'}
                               className="rounded p-1.5 text-[#64748B] hover:bg-[#F1F5F9] dark:hover:bg-[#21262D] cursor-pointer"
                             >
                               <ImagePlus className="h-3.5 w-3.5" />

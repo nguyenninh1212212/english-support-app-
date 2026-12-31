@@ -371,6 +371,12 @@ app.post('/api/flashcards/decks/:deckId/cards/:cardId/media/:kind', upload.singl
   }
 }));
 
+app.delete('/api/flashcards/decks/:deckId/cards/:cardId/media/:kind', handle(async (req, res) => {
+  const kind = req.params.kind;
+  if (kind !== 'image' && kind !== 'audio' && kind !== 'file') throw new Error('Loại media không hợp lệ.');
+  res.json(await storage.removeFlashcardMedia(req.params.deckId, req.params.cardId, kind));
+}));
+
 app.post('/api/flashcards/decks/:deckId/review', handle(async (req, res) => {
   const schema = z.object({
     cardId: z.string().min(1),
