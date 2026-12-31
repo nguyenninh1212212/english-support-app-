@@ -79,6 +79,7 @@ export type StudyMode =
   | 'match-example'
   | 'type-word'
   | 'rewrite-sentence'
+  | 'rewrite-meaning'
   | 'cloze'
   | 'scramble'
   | 'dictation'

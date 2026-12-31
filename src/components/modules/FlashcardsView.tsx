@@ -32,6 +32,7 @@ import { Button, ConfirmDialog, EmptyState, Input, Modal, SkeletonRows, Textarea
 import { FlashcardEditorModal } from './FlashcardEditorModal';
 import { FlashcardStudyRunner, STUDY_MODE_LIST } from './FlashcardStudyRunner';
 import { ImportContentModal } from './ImportContentModal';
+import { MeaningRewriteRunner } from './MeaningRewriteRunner';
 import { FlashCheckRunner, LargeSrsRunner, SmallBatchRunner } from './SmartStudyModes';
 
 export function FlashcardsView() {
@@ -233,6 +234,18 @@ export function FlashcardsView() {
     );
   }
 
+  if (activeDeck && studyMode === 'rewrite-meaning') {
+    return (
+      <MeaningRewriteRunner
+        deckId={activeDeck.meta.id}
+        deckTitle={activeDeck.meta.title}
+        cards={activeDeck.cards}
+        onExit={() => setStudyMode(null)}
+        onProgressUpdated={handleProgressUpdated}
+      />
+    );
+  }
+
   if (activeDeck && studyMode) {
     return (
       <FlashcardStudyRunner
@@ -427,7 +440,7 @@ export function FlashcardsView() {
         {/* 11 Study Modes Grid */}
         <section className="space-y-3">
           <h3 className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
-            Chọn chế độ ôn tập khác (12 chế độ)
+            Chọn chế độ ôn tập khác (13 chế độ)
           </h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {STUDY_MODE_LIST.map((m) => (
