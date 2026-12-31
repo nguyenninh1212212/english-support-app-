@@ -82,6 +82,7 @@ export type StudyMode =
   | 'cloze'
   | 'scramble'
   | 'dictation'
+  | 'speaking'
   | 'wrong-review';
 
 declare global {

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  ListOrdered,
   Paperclip,
   RotateCcw,
   Shuffle,
@@ -14,6 +15,7 @@ import { cn, getMediaUrl, shuffleArray, speakEnglishWord } from '../../lib/utils
 import { useStudioStore } from '../../store/useStudioStore';
 import type { CardProgress, Flashcard, StudyMode } from '../../types/app';
 import { Button, Input } from '../ui/primitives';
+import { SpeakingPracticePanel } from './SpeakingPracticePanel';
 
 export const STUDY_MODE_LIST: Array<{ id: StudyMode; label: string; desc: string }> = [
   { id: 'flip', label: 'Lật thẻ & SRS', desc: 'Lật thẻ 3D kết hợp lặp lại ngắt quãng SM-2' },
@@ -26,6 +28,7 @@ export const STUDY_MODE_LIST: Array<{ id: StudyMode; label: string; desc: string
   { id: 'cloze', label: 'Điền từ còn thiếu', desc: 'Hoàn thành chỗ trống trong câu ví dụ' },
   { id: 'scramble', label: 'Sắp xếp câu', desc: 'Ghép các từ bị xáo trộn thành câu đúng' },
   { id: 'dictation', label: 'Nghe & Viết lại', desc: 'Nghe phát âm và chép chính tả từ vựng' },
+  { id: 'speaking', label: 'Luyện Speaking', desc: 'Nghe mẫu, đọc chấm phát âm & ghi âm tự nghe lại' },
   { id: 'wrong-review', label: 'Ôn từ đã sai', desc: 'Tập trung ôn lại các thẻ từng trả lời sai' },
 ];
 
@@ -72,18 +75,48 @@ export function FlashcardStudyRunner({
 
   const [isShuffled, setIsShuffled] = useState(false);
   const [shuffledOrder, setShuffledOrder] = useState<string[] | null>(null);
+  const [retryOnlyIds, setRetryOnlyIds] = useState<string[] | null>(null);
+  const [sessionWrongIds, setSessionWrongIds] = useState<string[]>([]);
+  const [cardGradedMap, setCardGradedMap] = useState<Record<string, 'correct' | 'wrong'>>({});
+
+  const filteredBaseCards = useMemo(() => {
+    if (!retryOnlyIds) return baseCards;
+    const allowed = new Set(retryOnlyIds);
+    return baseCards.filter((c) => allowed.has(c.id));
+  }, [baseCards, retryOnlyIds]);
 
   const studyPool = useMemo(() => {
-    if (!isShuffled || !shuffledOrder) return baseCards;
-    const byId = new Map(baseCards.map((c) => [c.id, c]));
+    if (!isShuffled || !shuffledOrder) return filteredBaseCards;
+    const byId = new Map(filteredBaseCards.map((c) => [c.id, c]));
     const ordered = shuffledOrder.map((id) => byId.get(id)).filter((c): c is Flashcard => Boolean(c));
-    const missing = baseCards.filter((c) => !shuffledOrder.includes(c.id));
+    const missing = filteredBaseCards.filter((c) => !shuffledOrder.includes(c.id));
     return [...ordered, ...missing];
-  }, [baseCards, isShuffled, shuffledOrder]);
+  }, [filteredBaseCards, isShuffled, shuffledOrder]);
+
+  const markCardResult = (cardId: string, passed: boolean) => {
+    const previous = cardGradedMap[cardId];
+    setCardGradedMap((prev) => ({ ...prev, [cardId]: passed ? 'correct' : 'wrong' }));
+    if (!previous) {
+      setAnsweredTotal((n) => n + 1);
+      if (passed) setCorrectTotal((n) => n + 1);
+    } else if (previous === 'wrong' && passed) {
+      setCorrectTotal((n) => n + 1);
+    } else if (previous === 'correct' && !passed) {
+      setCorrectTotal((n) => Math.max(0, n - 1));
+    }
+    setSessionWrongIds((prev) => {
+      if (passed) return prev.filter((id) => id !== cardId);
+      return prev.includes(cardId) ? prev : [...prev, cardId];
+    });
+  };
 
   const triggerShuffle = () => {
+    const nextOrder = shuffleArray(baseCards).map((c) => c.id);
+    if (baseCards.length > 1 && nextOrder.every((id, idx) => id === baseCards[idx].id)) {
+      [nextOrder[0], nextOrder[1]] = [nextOrder[1], nextOrder[0]];
+    }
     setIsShuffled(true);
-    setShuffledOrder(shuffleArray(baseCards).map((c) => c.id));
+    setShuffledOrder(nextOrder);
     setIndex(0);
     setFlipped(false);
     setFinished(false);
@@ -94,6 +127,28 @@ export function FlashcardStudyRunner({
     setShuffledOrder(null);
     setIndex(0);
     setFlipped(false);
+    setFinished(false);
+  };
+
+  const startRetryWrongSession = () => {
+    if (sessionWrongIds.length === 0) return;
+    const wrongSet = new Set(sessionWrongIds);
+    setRetryOnlyIds([...sessionWrongIds]);
+    setCardGradedMap((prev) => {
+      const next: Record<string, 'correct' | 'wrong'> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (!wrongSet.has(k)) next[k] = v;
+      }
+      return next;
+    });
+    setIndex(0);
+    setFlipped(false);
+    setTypedInput('');
+    setCheckedState('idle');
+    setSelectedOption(null);
+    setPickedTokens([]);
+    setFinished(false);
+    pushToast(`Đang làm lại ${sessionWrongIds.length} câu sai.`, 'info');
   };
 
   const [index, setIndex] = useState(0);
@@ -143,8 +198,7 @@ export function FlashcardStudyRunner({
         const ratings: Array<'again' | 'hard' | 'good' | 'easy'> = ['again', 'hard', 'good', 'easy'];
         const chosen = ratings[Number(e.key) - 1];
         void recordOutcome(currentCard.id, chosen);
-        setAnsweredTotal((n) => n + 1);
-        if (chosen !== 'again') setCorrectTotal((n) => n + 1);
+        markCardResult(currentCard.id, chosen !== 'again');
         if (index + 1 >= studyPool.length) setFinished(true);
         else setIndex((i) => i + 1);
       }
@@ -217,10 +271,19 @@ export function FlashcardStudyRunner({
               {correctTotal}/{answeredTotal} đúng
             </div>
           )}
-          <div className="mt-6 flex items-center justify-center gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {sessionWrongIds.length > 0 && (
+              <Button variant="primary" onClick={startRetryWrongSession}>
+                <RotateCcw className="h-4 w-4" />
+                Làm lại câu sai ({sessionWrongIds.length})
+              </Button>
+            )}
             <Button
               variant="outline"
               onClick={() => {
+                setRetryOnlyIds(null);
+                setSessionWrongIds([]);
+                setCardGradedMap({});
                 setIndex(0);
                 setFinished(false);
                 setCorrectTotal(0);
@@ -233,7 +296,7 @@ export function FlashcardStudyRunner({
               <RotateCcw className="h-4 w-4" />
               Học lại
             </Button>
-            <Button variant="primary" onClick={onExit}>
+            <Button variant={sessionWrongIds.length > 0 ? 'outline' : 'primary'} onClick={onExit}>
               Quay về bộ thẻ
             </Button>
           </div>
@@ -276,8 +339,7 @@ export function FlashcardStudyRunner({
     const norm = (s: string) => s.trim().toLowerCase().replace(/[.,!?;:"'()]+/g, '').replace(/\s+/g, ' ');
     const isCorrect = norm(typedInput) === norm(expected);
     setCheckedState(isCorrect ? 'correct' : 'wrong');
-    setAnsweredTotal((n) => n + 1);
-    if (isCorrect) setCorrectTotal((n) => n + 1);
+    markCardResult(currentCard.id, isCorrect);
     void recordOutcome(currentCard.id, isCorrect ? 'good' : 'again');
   };
 
@@ -295,12 +357,12 @@ export function FlashcardStudyRunner({
           Thoát chế độ học
         </button>
         <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#64748B] dark:text-[#8B949E] tabular-nums">
-          {(mode === 'flip' || mode === 'wrong-review') && studyPool.length > 1 && (
+          {!isMatchMode && studyPool.length > 1 && (
             <button
               type="button"
               onClick={() => {
                 triggerShuffle();
-                pushToast(`Đã trộn ngẫu nhiên ${studyPool.length} thẻ.`, 'info');
+                pushToast(`Đã đảo ngẫu nhiên ${filteredBaseCards.length} câu.`, 'info');
               }}
               className={cn(
                 'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap',
@@ -308,31 +370,61 @@ export function FlashcardStudyRunner({
                   ? 'border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8] dark:border-[#3B82F6]/60 dark:bg-[#1D4ED8]/15 dark:text-[#93C5FD]'
                   : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:bg-[#161B22] dark:text-[#C9D1D9] dark:hover:bg-[#21262D]'
               )}
-              title="Trộn lại thứ tự các thẻ"
+              title="Đảo ngẫu nhiên thứ tự câu hỏi / thẻ"
             >
               <Shuffle className="h-3.5 w-3.5" />
-              {isShuffled ? 'Trộn lại thẻ' : 'Trộn thẻ'}
+              {isShuffled ? 'Đảo lại' : 'Đảo câu'}
             </button>
           )}
-          {isShuffled && (mode === 'flip' || mode === 'wrong-review') && (
+          {!isMatchMode && isShuffled && (
             <button
               type="button"
               onClick={() => {
                 resetOrder();
-                pushToast('Đã quay về thứ tự gốc của bộ thẻ.', 'info');
+                pushToast('Đã xếp lại theo thứ tự gốc.', 'info');
               }}
-              className="text-xs text-[#64748B] hover:text-[#0F172A] dark:text-[#8B949E] dark:hover:text-[#F8FAFC] cursor-pointer whitespace-nowrap"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] dark:border-[#30363D] dark:bg-[#161B22] dark:text-[#C9D1D9] dark:hover:bg-[#21262D] cursor-pointer whitespace-nowrap"
             >
-              Thứ tự gốc
+              <ListOrdered className="h-3.5 w-3.5" />
+              Xếp lại như cũ
+            </button>
+          )}
+          {!isMatchMode && !retryOnlyIds && sessionWrongIds.length > 0 && (
+            <button
+              type="button"
+              onClick={startRetryWrongSession}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#F59E0B]/50 bg-[#FFFBEB] px-2.5 text-xs font-medium text-[#92400E] hover:bg-[#FEF3C7] dark:border-[#F59E0B]/40 dark:bg-[#451A03]/40 dark:text-[#FCD34D] cursor-pointer whitespace-nowrap"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Làm lại câu sai ({sessionWrongIds.length})
             </button>
           )}
           <span className="font-medium text-[#0F172A] dark:text-[#F8FAFC]">{modeMeta?.label}</span>
           <span aria-hidden="true">·</span>
           <span>
-            {isMatchMode ? `${matchedIds.length}/${matchBatch.length} cặp` : `Thẻ ${index + 1}/${studyPool.length}`}
+            {isMatchMode ? `${matchedIds.length}/${matchBatch.length} cặp` : `Câu ${index + 1}/${studyPool.length}`}
           </span>
         </div>
       </div>
+
+      {retryOnlyIds && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F59E0B]/40 bg-[#FFFBEB] px-3.5 py-2 text-xs text-[#92400E] dark:border-[#F59E0B]/30 dark:bg-[#451A03]/30 dark:text-[#FCD34D]">
+          <span className="tabular-nums">
+            Đang làm lại <strong>{studyPool.length}</strong> câu sai trong phiên này
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setRetryOnlyIds(null);
+              setIndex(0);
+              setFinished(false);
+            }}
+            className="font-medium underline underline-offset-2 hover:opacity-80 cursor-pointer"
+          >
+            Hiện tất cả câu
+          </button>
+        </div>
+      )}
 
       {/* Progress line */}
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#21262D]">
@@ -467,8 +559,7 @@ export function FlashcardStudyRunner({
                   key={btn.key}
                   onClick={() => {
                     void recordOutcome(currentCard.id, btn.key);
-                    setAnsweredTotal((n) => n + 1);
-                    if (btn.key !== 'again') setCorrectTotal((n) => n + 1);
+                    markCardResult(currentCard.id, btn.key !== 'again');
                     goNext();
                   }}
                   className={cn(
@@ -510,8 +601,7 @@ export function FlashcardStudyRunner({
                   disabled={Boolean(selectedOption)}
                   onClick={() => {
                     setSelectedOption(opt.id);
-                    setAnsweredTotal((n) => n + 1);
-                    if (isCorrect) setCorrectTotal((n) => n + 1);
+                    markCardResult(currentCard.id, isCorrect);
                     void recordOutcome(currentCard.id, isCorrect ? 'good' : 'again');
                   }}
                   className={cn(
@@ -659,11 +749,15 @@ export function FlashcardStudyRunner({
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (checkedState !== 'idle') {
+                goNext();
+                return;
+              }
               if (!typedInput.trim()) return;
               const target = mode === 'rewrite-sentence' ? currentCard.example || currentCard.word : currentCard.word;
               checkTypedAnswer(target);
             }}
-            className="flex gap-2"
+            className="flex flex-wrap gap-2"
           >
             <Input
               value={typedInput}
@@ -677,9 +771,24 @@ export function FlashcardStudyRunner({
                 Kiểm tra
               </Button>
             ) : (
-              <Button type="button" variant="primary" onClick={goNext}>
-                Tiếp theo
-              </Button>
+              <div className="flex items-center gap-2">
+                {checkedState === 'wrong' && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setTypedInput('');
+                      setCheckedState('idle');
+                    }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Thử lại
+                  </Button>
+                )}
+                <Button type="button" variant="primary" onClick={goNext}>
+                  Tiếp theo
+                </Button>
+              </div>
             )}
           </form>
 
@@ -760,8 +869,7 @@ export function FlashcardStudyRunner({
                   const attempt = pickedTokens.map((t) => t.text).join(' ').trim().toLowerCase();
                   const ok = attempt === target;
                   setCheckedState(ok ? 'correct' : 'wrong');
-                  setAnsweredTotal((n) => n + 1);
-                  if (ok) setCorrectTotal((n) => n + 1);
+                  markCardResult(currentCard.id, ok);
                   void recordOutcome(currentCard.id, ok ? 'good' : 'again');
                   pushToast(ok ? 'Ghép câu chính xác!' : `Câu đúng: ${currentCard.example || currentCard.word}`, ok ? 'success' : 'error');
                 }}
@@ -769,12 +877,39 @@ export function FlashcardStudyRunner({
                 Kiểm tra câu
               </Button>
             ) : (
-              <Button variant="primary" onClick={goNext}>
-                Câu tiếp theo
-              </Button>
+              <div className="flex items-center gap-2">
+                {checkedState === 'wrong' && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setPickedTokens([]);
+                      setCheckedState('idle');
+                    }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Thử lại
+                  </Button>
+                )}
+                <Button variant="primary" onClick={goNext}>
+                  Câu tiếp theo
+                </Button>
+              </div>
             )}
           </div>
         </div>
+      )}
+
+      {/* 11. Speaking Practice */}
+      {mode === 'speaking' && (
+        <SpeakingPracticePanel
+          card={currentCard}
+          alreadyGraded={cardGradedMap[currentCard.id] || 'idle'}
+          onGraded={(passed) => {
+            markCardResult(currentCard.id, passed);
+            void recordOutcome(currentCard.id, passed ? 'good' : 'again');
+          }}
+          onNext={goNext}
+        />
       )}
     </div>
   );

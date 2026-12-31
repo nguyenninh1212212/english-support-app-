@@ -58,12 +58,15 @@ export function getMediaUrl(scope: 'listening' | 'flashcards' | 'documents' | 'm
   return `/api/media/${scope}/${encoded}`;
 }
 
-export function speakEnglishWord(text: string): void {
+export function speakEnglishWord(
+  text: string,
+  options?: { lang?: 'en-US' | 'en-GB'; rate?: number }
+): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = 'en-US';
-  utter.rate = 0.92;
+  utter.lang = options?.lang || 'en-US';
+  utter.rate = options?.rate ?? 0.92;
   window.speechSynthesis.speak(utter);
 }
 
